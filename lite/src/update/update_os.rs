@@ -44,6 +44,31 @@ fn ensure_executable_if_binary(_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 计算实际要下载的文件：S3 文件名 → 本地文件名。
+///
+/// Lite 构建更新 `dytes` 自身时必须使用发布流程上传的 `dytes-lite.exe`，
+/// 否则 `dytes update` 会把 Lite 覆盖成完整版。其它包沿用「文件名即入口名」。
+fn export_files(
+    name: &str,
+    platform: &str,
+    exports: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String)> {
+    if crate::IS_LITE
+        && name == "dytes"
+        && crate::utils::platform::normalize_platform(platform) == "windows"
+    {
+        if let Some(dest) = exports
+            .values()
+            .find(|value| value.to_ascii_lowercase().ends_with(".exe"))
+        {
+            return vec![("dytes-lite.exe".to_string(), dest.clone())];
+        }
+    }
+    exports
+        .values()
+        .map(|dest| (dest.clone(), dest.clone()))
+        .collect()
+}
 
 pub async fn update_os_info(name: String, declared_version: String) -> Result<()> {
     println!("更新核心包: {} (声明版本 {})", name, declared_version);
@@ -74,6 +99,12 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     println!("  平台: {}", platform);
     println!("  导出文件: {:?}", exports);
 
+    // Lite 构建更新 dytes 自身时改用 Lite 产物，避免被完整版覆盖。
+    let files = export_files(&name, &platform, exports);
+    if crate::IS_LITE && name == "dytes" {
+        println!("  Lite 构建：使用产物 {:?}", files);
+    }
+
     // 声明版本可能滞后于远程实际版本，以远程版本为准判断是否真的需要更新
     if let Ok(Some(lock_version)) = get_package_version_from_lock(&name) {
         if let (Some(local), Some(remote)) = (
@@ -84,7 +115,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
                 println!("  已是最新版本 (v{})，跳过下载", local);
                 // 兼容旧安装：下载时未设置执行位的 core 产物在此补一次。
                 let app_dir = get_app_dir();
-                for dest_filename in exports.values() {
+                for (_, dest_filename) in &files {
                     let path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
                     let _ = ensure_executable_if_binary(Path::new(&path));
                 }
@@ -98,8 +129,8 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     fs::create_dir_all(&app_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for dest_filename in exports.values() {
-        let s3_path = format!("{}{}", base_path, dest_filename);
+    for (s3_filename, dest_filename) in &files {
+        let s3_path = format!("{}{}", base_path, s3_filename);
 
         // 下载到 ./{文件名}，确保路径正确
         let dest_path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
@@ -108,12 +139,20 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
         // 下载文件到 app_dir
         if !download_file(&s3_path, &app_dir).await {
-            anyhow::bail!("下载 {} 失败", dest_filename);
+            anyhow::bail!("下载 {} 失败", s3_filename);
+        }
+
+        // Lite 产物的 S3 文件名与本地入口名不同：下载后改成标准入口名。
+        let downloaded_path = Path::new(&app_dir).join(s3_filename);
+        if downloaded_path != Path::new(&dest_path) {
+            let _ = fs::remove_file(&dest_path);
+            fs::rename(&downloaded_path, &dest_path)
+                .with_context(|| format!("重命名 {} 失败", downloaded_path.display()))?;
         }
 
         verify_download(
             std::path::Path::new(&dest_path),
-            dest_filename,
+            s3_filename,
             &remote_app_info.checksums,
         )?;
         // S3 不保留执行位：cyctron / dytes / update 等 core 产物需要 0755。
@@ -125,8 +164,8 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
     // 4. 构建 loader 数据
     let mut loader = Vec::new();
-    for (source, dest) in exports {
-        loader.push(vec![source.clone(), dest.clone()]);
+    for (s3_filename, dest) in &files {
+        loader.push(vec![s3_filename.clone(), dest.clone()]);
     }
 
     // 5. 写入锁文件 - 使用 utils::lock
@@ -141,4 +180,44 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
     println!("  更新完成: {} v{}", name, remote_app_info.version);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn exports(source: &str, dest: &str) -> HashMap<String, String> {
+        HashMap::from([(source.to_string(), dest.to_string())])
+    }
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn lite_build_is_marked() {
+        assert!(crate::IS_LITE, "lite/build.rs 应设置 DYTES_EDITION");
+    }
+
+    #[test]
+    fn lite_uses_lite_binary_for_dytes() {
+        let files = export_files("dytes", "windows", &exports("./dytes.exe", "dytes.exe"));
+        if crate::IS_LITE {
+            assert_eq!(
+                files,
+                vec![("dytes-lite.exe".to_string(), "dytes.exe".to_string())]
+            );
+        } else {
+            assert_eq!(
+                files,
+                vec![("dytes.exe".to_string(), "dytes.exe".to_string())]
+            );
+        }
+    }
+
+    #[test]
+    fn other_packages_keep_export_name() {
+        assert_eq!(
+            export_files("cyctron", "windows", &exports("./cyctron.exe", "cyctron.exe")),
+            vec![("cyctron.exe".to_string(), "cyctron.exe".to_string())]
+        );
+    }
 }

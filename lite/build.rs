@@ -1,6 +1,9 @@
 use std::env;
 
 fn main() {
+    // Lite 构建标识：运行时据此选择 dytes-lite.exe，避免被完整版覆盖。
+    println!("cargo:rustc-env=DYTES_EDITION=lite");
+
     let vars = [
         ("UPYUN_API_KEY", "DYTES_BUILTIN_UPYUN_API_KEY"),
         ("UPYUN_API_SECRET", "DYTES_BUILTIN_UPYUN_API_SECRET"),

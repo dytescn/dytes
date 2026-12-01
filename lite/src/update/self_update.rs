@@ -133,6 +133,10 @@ fn current_version() -> &'static str {
 }
 
 pub(crate) fn binary_name(config: &DytesConfig, platform: &str) -> Result<String> {
+    // Lite 构建固定使用发布流程上传的 Lite 产物，避免 self-update 拉到完整版。
+    if crate::IS_LITE && platform::normalize_platform(platform) == "windows" {
+        return Ok("dytes-lite.exe".to_string());
+    }
     let Some((exports, _)) = platform::select_exports(config, platform) else {
         bail!("dytes 未发布平台 {platform}");
     };
@@ -313,7 +317,13 @@ mod tests {
     #[test]
     fn picks_platform_binary() {
         let config = manifest();
-        assert_eq!(binary_name(&config, "windows").unwrap(), "dytes.exe");
+        // Lite 构建固定选择 dytes-lite.exe；完整版仍按清单导出。
+        let windows = if crate::IS_LITE {
+            "dytes-lite.exe"
+        } else {
+            "dytes.exe"
+        };
+        assert_eq!(binary_name(&config, "windows").unwrap(), windows);
         assert_eq!(binary_name(&config, "linux").unwrap(), "dytes.bin");
         assert_eq!(binary_name(&config, "macos").unwrap(), "dytes.app");
     }

@@ -1,7 +1,8 @@
 # dytes 已知问题
 
 > 记录实际使用中遇到的阻塞问题、复现方式与修复方向。
-> 最近更新：2026-11-28（#37 的 Win7 问题已由新的 **Windows Lite**（`lite/` 分叉 + `Fenex/setup-rust-win7` 工具链）推进到“导入表无 Win8/10-only 符号、无 combase”，0.2.31 已发布 `dytes-windows-lite.exe`（约 8.4 MB）；仍需 Windows 7 实机验证，测试用例见 I-22 第 10 节。打包与系统依赖见 [packaging.md](packaging.md)）
+> 最近更新：2026-12-03（新增 I-23：Web 包 exports 目标含子目录时安装/更新必然失败）。
+> 2026-11-28（#37 的 Win7 问题已由新的 **Windows Lite**（`lite/` 分叉 + `Fenex/setup-rust-win7` 工具链）推进到“导入表无 Win8/10-only 符号、无 combase”，0.2.31 已发布 `dytes-windows-lite.exe`（约 8.4 MB）；仍需 Windows 7 实机验证，测试用例见 I-22 第 10 节。打包与系统依赖见 [packaging.md](packaging.md)）
 
 ---
 
@@ -1487,3 +1488,112 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 | --- | --- | --- |
 | CI-01 | Release workflow 的 `Build Windows Lite` | 构建成功，`Verify Lite PE imports` 通过 |
 | CI-02 | `main` push 触发 `Windows Lite build` | 构建成功，导入表报告 `win8_10_only=[none]`、`combase=False` |
+
+---
+
+## I-23 `dytes update` / `dytes install`：Web 包 exports 目标含子目录时必然失败
+
+**发现日期**：2026-12-03（kitos 项目在 192.168.2.140 集成 yumen65_screen 时发现）
+**影响版本**：0.2.31（Ubuntu 26.04 / Linux）；0.2.32 源码仍未修复
+**影响包**：`funxdata/videoplayer` web 0.1.5（`webs/videoplayer`）
+**严重程度**：P1 —— 只要 exports 的目标路径带子目录，安装/更新 100% 失败，并会让整个 `dytes update` 以退出码 1 结束
+**状态**：open
+
+### 1. 现象
+
+目标项目 `dytes.json` 依赖 `yumen65_screen_web 0.1.0`，执行 `dytes update`：
+
+```text
+更新 Web 资源: videoplayer (声明版本 0.1.2)
+  从 S3 获取: webs/videoplayer/dytes.json
+  远程版本: 0.1.5
+  导出文件: {"./assets/css/base.css": "assets/css/base.css", "./assets/videojs.min.js": "assets/videojs.min.js", "./assets/videoplayer_app_0_1_5.js": "assets/videoplayer_app_0_1_5.js", "./index.html": "index.html", "./assets/css/videojs.css": "assets/css/videojs.css"}
+  下载: webs/videoplayer/0.1.5/assets/css/base.css -> /home/yumen/funxappp/web/videoplayer/assets/css/base.css
+  从 S3 下载: webs/videoplayer/0.1.5/assets/css/base.css
+  下载进度: 100.0% (97/97)
+  下载完成: /home/yumen/funxappp/web/videoplayer/base.css
+  更新 videoplayer 失败: 校验失败，已删除文件: /home/yumen/funxappp/web/videoplayer/assets/css/base.css: 读取文件大小失败: /home/yumen/funxappp/web/videoplayer/assets/css/base.css: No such file or directory (os error 2)
+```
+
+（第二次运行失败项换成 `assets/css/videojs.css`，因为 exports 遍历顺序不固定；两种结果都稳定复现。）
+
+- 下载目标是 `web/videoplayer/assets/css/videojs.css`，实际落盘却是 `web/videoplayer/videojs.css`（少了 `assets/css/` 两级）；
+- 校验按 exports 的完整目标路径读取，必然找不到文件；
+- 单文件 `index.html`（无子目录）可以校验通过，所以失败只发生在带子目录的条目上；
+- `dytes update` 最终输出 `进度: 100.0% - 部分更新失败`，**退出码 1**；
+- 失败后包目录残留错位文件（见第 3 节）。
+
+`dytes install web videoplayer --version 0.1.5` 同样失败（0.2.27 时代已在 `funxdata/videoplayer` issue 002 记录过，0.2.31 未修复）。
+
+### 2. 根因
+
+`src/update/update_webs.rs:93-109` 用 exports 的值（可能带子目录）拼出校验路径，但下载只传了包根目录：
+
+```rust
+for dest_filename in exports.values() {
+    let s3_path = format!("{}{}", base_path, dest_filename);
+    let dest_path = format!("{}/{}", web_dir, dest_filename);   // 期望：<web_dir>/assets/css/base.css
+
+    if !download_file(&s3_path, &web_dir).await {               // 实际：只传 <web_dir>
+        anyhow::bail!("下载 Web 资源 {} 失败", dest_filename);
+    }
+
+    verify_download(Path::new(&dest_path), dest_filename, &remote_app_info.checksums)?;
+}
+```
+
+而 `download_file` → `download_from_s3`（`src/update/loader.rs:301-311`）与
+`download_from_http`（`src/update/loader.rs:449-455`）都只取对象 URL 的
+**basename** 再 join 到 `output_dir`：
+
+```rust
+let filename = Path::new(object_name).file_name()...;   // 只剩 videojs.css
+let dest_path = Path::new(output_dir).join(filename);   // <web_dir>/videojs.css
+```
+
+即「下载路径 = basename」与「校验路径 = exports 完整相对路径」两套语义不一致。
+`update_sys` / `update_os` / `update_app` / `update_model` / `update_design` 也走
+同一个 `download_file`，目前只是因为它们的 exports 值都是单层文件名而没有暴露；
+一旦某个包导出到子目录，同样会失败。
+
+### 3. 影响
+
+- 含子目录的 Web 包（videojs.min.js / assets/css/* 这类布局很常见）无法通过
+  `dytes update` / `dytes install` 安装；
+- 失败时会留下错位文件：本次现场 `web/videoplayer/` 变为
+  `base.css`、`videojs.css`、`videoplayer_app_0_1_5.js`、`index.html` 平铺在包根，
+  没有 `assets/` 子目录，且 `verify_download` 删除的是「期望路径」，实际写入的
+  错位文件不会被清理；
+- 更新循环在第一个失败条目 `bail!`，同包其余文件不再下载，宿主项目可能停在
+  半更新状态；
+- 宿主应用（screen）不会感知失败，只会在运行期缺资源。
+
+### 4. 修复建议
+
+1. 让下载目标可指定完整相对路径：新增 `download_file_to(url, dest_path)`（或给
+   `download_file` 增加可选目标），由调用方传入 `dest_path`；
+2. `update_webs.rs` 下载前 `create_dir_all(dest_path.parent())`，下载后再校验，
+   保证下载与校验使用同一路径；
+3. 失败清理时同时删除「实际写入路径」与临时 `.part` 文件；
+4. 补充单测：exports 目标为 `assets/css/base.css` 时，落盘路径与校验路径一致；
+5. 其它调用点（sys/os/app/model/design）一并确认，或统一改为传完整目标路径。
+
+### 5. 复现
+
+```bash
+# 目标机 Ubuntu 26.04，dytes 0.2.31
+cd ~/funxappp            # dytes.json 依赖 yumen65_screen_web 0.1.0
+dytes update             # 退出码 1
+find web/videoplayer -type f
+# web/videoplayer/{base.css,videojs.css,videoplayer_app_0_1_5.js,index.html}
+# 缺少 web/videoplayer/assets/css/*
+```
+
+`webs/videoplayer/dytes.json` 的 exports 与校验 checksums 一致（`linux/assets/css/videojs.css`
+sha256 `69933a9e…`，47973 B），下载内容完整，问题只在落盘路径。
+
+### 6. 关联
+
+- `funxdata/videoplayer` issue 002（`issues/002-web-package-install-fails.md`）：
+  发布侧已解决，安装失败归因于本条目；
+- 与 Windows 上「index.html 1973 B vs 2014 B」的换行差异是两个独立问题。

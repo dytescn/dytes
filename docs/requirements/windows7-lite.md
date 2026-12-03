@@ -5,6 +5,7 @@
 （无 Win8/10-only 符号与 combase），待 Windows 7 实机验证。详见第 9 节。
 **关联**：[issues.md](../issues.md) I-22、[packaging.md](../packaging.md)、
 [windows-installer.md](windows-installer.md)
+**详细分析**：[../feature/lite-low-version-compat.md](../feature/lite-low-version-compat.md)（低版本 Windows 兼容根因、实现取舍、构建发布与验证）
 
 ## 1. 背景与结论
 

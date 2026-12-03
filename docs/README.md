@@ -12,6 +12,7 @@
 | [action.md](action.md) | GitHub Action 用法 |
 | [packaging.md](packaging.md) | 打包命令、各平台运行时依赖与降依赖方案 |
 | [requirements/](requirements/) | 待实现功能的需求文档 |
+| [feature/](feature/README.md) | 功能详细技术分析与升级 backlog |
 | [issues.md](issues.md) | 已知问题与排查记录 |
 
 ## 开发

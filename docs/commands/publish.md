@@ -35,13 +35,14 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
    - 否则使用当前平台的 `platform-exports`，未配置时回退 `exports`。
 3. 生成上传计划：
    - 源文件、远程路径、是否存在、SHA-256 摘要；
+   - 大文件额外生成分片描述（`large` 字段）；
    - 拒绝绝对路径、盘符与包含 `..` 的导出目标。
 4. `--dry-run`：打印计划；有缺失文件时返回 `3`。
 5. 正式发布：
    - 确保 `uuid`：缺失时生成并写回 `dytes.json`；
-   - 上传全部产物；
+   - 上传普通产物；大文件改为上传分片，最后写分片描述；
    - 上传版本化清单与 `dytes.json`；
-   - 合并 `checksums`（按平台前缀）；
+   - 合并 `checksums` 与 `large-files`（按平台前缀）；
    - 最后更新 `<type>/packages.json`。
 
 ## 4. 远程布局
@@ -55,6 +56,10 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
 
 `<prefix>` 由包类型决定：`app/`、`core/`、`system/`、`webs/`、
 `design_plugins/`、`design_soft/`、`models/`。
+
+大文件（>30 MiB 且非可执行 / 库文件）不走上述产物路径，改为内容寻址分片，
+见 §8。详细方案与清单字段见
+[../feature/large-file-chunks.md](../feature/large-file-chunks.md)。
 
 ## 5. 输出
 
@@ -110,7 +115,31 @@ UUID: 8b2cd615-...
 - 凭证只从配置 / 环境读取，日志脱敏；
 - S3 只可写不可读时的索引处理见 [../issues.md](../issues.md) I-01。
 
-## 8. 测试点
+## 8. 大文件分片（规划）
+
+> 状态：方案已确认，待实现。完整方案见
+> [../feature/large-file-chunks.md](../feature/large-file-chunks.md)，
+> 需求基线见
+> [../requirements/large-file-chunks.md](../requirements/large-file-chunks.md)。
+
+发布时，超过 **30 MiB** 且扩展名不在排除黑名单中的导出文件按完整 SHA-256
+分片上传：
+
+```text
+large/<文件sha256>/<分片序号>       # 每片 1 MiB
+large/<文件sha256>/manifest.json    # 分片描述，最后上传
+```
+
+- 可执行文件 / 库文件（`exe`、`bin`、`app`、`dll`、`so`、`dylib`、`lib` 等）
+  以及无扩展名文件仍按普通文件上传；
+- 同一内容只上传一次；重复发布时读取远端 `manifest.json` 命中即跳过；
+- 分片信息写入 `dytes.json` 的 `large-files`，下载端据此重组并校验完整
+  SHA-256；
+- 分片未全部成功前不写 `manifest.json`，索引仍是最后一步。
+
+`--dry-run` 计划会显示 `large` 分片描述，普通文件该字段为 `null`。
+
+## 9. 测试点
 
 - `--dry-run` 不联网、输出计划、缺失文件返回 `3`；
 - `--manifest-only` 不上传产物；
@@ -118,12 +147,13 @@ UUID: 8b2cd615-...
 - 导出路径含 `..` / 绝对路径被拒绝；
 - 设计插件校验失败阻止发布；
 - 任一产物失败不更新索引；
-- `checksums` 合并保留其它平台记录。
+- `checksums` 合并保留其它平台记录；
+- 大文件分片计划、排除规则、重复发布去重（见需求文档）。
 
 对应测试文件：`tests/cli_publish.rs`；单元测试在 `src/publish/dytes.rs`、
 `src/publish/loader.rs`。
 
-## 9. 后续规划
+## 10. 后续规划
 
 1. `--platform` 贯穿正式发布流程，支持一次发布多平台；
 2. `--dry-run` 输出与正式发布使用同一计划对象，避免两套逻辑；

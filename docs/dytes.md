@@ -69,7 +69,10 @@ tests/             集成测试
   `update`，测试时与清单 `dependencies-*` 合并后在线更新下载到 `.dytes/env/`
   （当前包自身不下载，见 [commands/test.md §4.1](commands/test.md#41-依赖下载规则)）；
 - 设计插件的 `mcp` 字段固定为 `mcp.json`，MCP 工具的文件布局、字段与校验规则
-  见 [mcp.md](mcp.md)。
+  见 [mcp.md](mcp.md)；
+- `checksums` 记录普通产物的抽样校验；大文件（>30 MiB 且非可执行 / 库文件）
+  使用 `large-files` 记录分片描述，与 `checksums` 二选一，分片布局与字段见
+  [feature/large-file-chunks.md](feature/large-file-chunks.md)。
 
 ### 3.3 锁文件 `dytes.lock`
 

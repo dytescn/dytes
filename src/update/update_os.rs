@@ -118,7 +118,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         )?;
         // S3 不保留执行位：cyctron / dytes / update 等 core 产物需要 0755。
         ensure_executable_if_binary(Path::new(&dest_path))?;
-        // Linux / macOS 的 .bin / .app 产物额外创建无后缀命令入口。
+        // Linux / Linux ARM64 / macOS 的 .bin / .arm / .app 产物额外创建无后缀命令入口。
         executable::install_command_alias(Path::new(&app_dir), dest_filename)?;
         println!("  下载完成: {}", dest_filename);
     }

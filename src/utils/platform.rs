@@ -2,17 +2,21 @@ use std::collections::HashMap;
 
 use crate::utils::dytes::DytesConfig;
 
-/// 平台名归一化：把常见别名统一为 `windows` / `linux` / `macos`。
+/// 平台名归一化：把常见别名统一为 `windows` / `linux` / `arm` / `macos`。
 pub fn normalize_platform(value: &str) -> String {
     match value.trim().to_lowercase().as_str() {
         "win" | "win32" | "win64" | "windows" => "windows".to_string(),
         "mac" | "macos" | "darwin" | "osx" => "macos".to_string(),
         "linux" => "linux".to_string(),
+        "arm" | "arm64" | "aarch64" => "arm".to_string(),
         other => other.to_string(),
     }
 }
 
-/// 当前平台：windows / linux / macos。
+/// 当前平台：windows / linux / arm / macos。
+///
+/// `arm` 表示桌面 Linux ARM64（aarch64）；macOS 的 arm64 已包含在 universal2
+/// 中，仍按 `macos` 处理。
 pub fn current_platform() -> String {
     for key in ["DYTES_PLATFORM", "PIKSEL_PLATFORM"] {
         if let Ok(value) = std::env::var(key) {
@@ -21,6 +25,9 @@ pub fn current_platform() -> String {
                 return value;
             }
         }
+    }
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        return "arm".to_string();
     }
     normalize_platform(std::env::consts::OS)
 }
@@ -53,12 +60,13 @@ pub fn executable_suffix(platform: &str) -> Option<&'static str> {
     match normalize_platform(platform).as_str() {
         "windows" => Some(".exe"),
         "linux" => Some(".bin"),
+        "arm" => Some(".arm"),
         "macos" => Some(".app"),
         _ => None,
     }
 }
 
-/// 判断文件名是否像平台可执行产物（无后缀，或 `.exe` / `.bin` / `.app`）。
+/// 判断文件名是否像平台可执行产物（无后缀，或 `.exe` / `.bin` / `.arm` / `.app`）。
 fn looks_like_executable(filename: &str) -> bool {
     match std::path::Path::new(filename)
         .extension()
@@ -66,7 +74,7 @@ fn looks_like_executable(filename: &str) -> bool {
         .map(|value| value.to_ascii_lowercase())
     {
         None => true,
-        Some(ext) => matches!(ext.as_str(), "exe" | "bin" | "app"),
+        Some(ext) => matches!(ext.as_str(), "exe" | "bin" | "arm" | "app"),
     }
 }
 
@@ -124,6 +132,9 @@ mod tests {
         assert_eq!(normalize_platform("darwin"), "macos");
         assert_eq!(normalize_platform(" osx "), "macos");
         assert_eq!(normalize_platform("linux"), "linux");
+        assert_eq!(normalize_platform("arm"), "arm");
+        assert_eq!(normalize_platform("arm64"), "arm");
+        assert_eq!(normalize_platform("aarch64"), "arm");
         assert_eq!(normalize_platform("freebsd"), "freebsd");
     }
 
@@ -146,6 +157,11 @@ mod tests {
             "windows"
         )
         .is_ok());
+        assert!(validate_platform_exports(
+            &exports(&[("./target/release/dytes", "dytes.arm")]),
+            "arm"
+        )
+        .is_ok());
         // 资源文件不参与校验
         assert!(validate_platform_exports(
             &exports(&[("./dist/index.html", "index.html")]),
@@ -156,10 +172,8 @@ mod tests {
 
     #[test]
     fn rejects_missing_platform_suffix() {
-        let result = validate_platform_exports(
-            &exports(&[("./target/release/dytes", "dytes")]),
-            "linux",
-        );
+        let result =
+            validate_platform_exports(&exports(&[("./target/release/dytes", "dytes")]), "linux");
         assert!(result.unwrap_err().contains(".bin"));
 
         let result = validate_platform_exports(
@@ -167,5 +181,9 @@ mod tests {
             "linux",
         );
         assert!(result.unwrap_err().contains(".bin"));
+
+        let result =
+            validate_platform_exports(&exports(&[("./target/release/dytes", "dytes.bin")]), "arm");
+        assert!(result.unwrap_err().contains(".arm"));
     }
 }

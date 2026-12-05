@@ -104,8 +104,11 @@ tests/             集成测试
 ## 6. 平台
 
 当前平台由 `DYTES_PLATFORM` / `PIKSEL_PLATFORM` 或系统决定；
-`Win32`、`darwin`、`osx` 等别名归一化为 `windows` / `macos`。
+`Win32`、`darwin`、`osx` 等别名归一化为 `windows` / `macos`，
+`arm64` / `aarch64` 归一化为 `arm`。桌面 Linux ARM64 自动识别为 `arm`，
+其他平台仍为 `windows` / `linux` / `macos`。
 发布与安装按 `platform-exports` 选择文件，未配置时回退 `exports`。
+平台产物后缀：`windows` → `.exe`、`linux` → `.bin`、`arm` → `.arm`、`macos` → `.app`。
 
 ## 7. 约束
 

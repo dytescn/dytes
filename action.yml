@@ -41,11 +41,17 @@ runs:
             ;;
         esac
         case "${{ runner.os }}" in
-          Linux)   asset="dytes-action.bin" ;;
+          Linux)
+            if [ "${{ runner.arch }}" = "ARM64" ]; then
+              asset="dytes-arm.arm"
+            else
+              asset="dytes-action.bin"
+            fi
+            ;;
           Windows) asset="dytes-windows.exe" ;;
           macOS)   asset="dytes-macos.bin" ;;
           *)
-            echo "::error::不支持的 runner: ${{ runner.os }}"
+            echo "::error::不支持的 runner: ${{ runner.os }} / ${{ runner.arch }}"
             exit 1
             ;;
         esac

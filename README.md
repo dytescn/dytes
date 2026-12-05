@@ -24,6 +24,7 @@ Design software package management tool: a single Rust binary that installs, upd
 | --- | --- |
 | Windows | 完整版要求 Windows 10 及以上（产物含 Win10-only API，Windows 7 / 8.1 会在加载器阶段报 `0xC0000139`，详见 [docs/issues.md](docs/issues.md) I-22）。低配机器与 Win7 方向请用 **Windows Lite**（无 GUI，构建于 `lite/`，待实机验证） |
 | Linux | glibc ≥ 2.35（Ubuntu 22.04 / Debian 12 及更新）；GUI 需要 X11 或 Wayland、OpenGL、fontconfig |
+| Linux ARM64 | glibc ≥ 2.35（aarch64 桌面发行版）；运行时依赖同 Linux，产物后缀 `.arm` |
 | macOS | macOS 11 及以上，universal2（Apple Silicon 与 Intel 均可运行） |
 
 ## 快速开始
@@ -64,12 +65,16 @@ cargo build --release --locked
 cargo build --release --features gui
 ```
 
-发布流程共 5 个构建：
+发布流程共 6 个构建：
 
-- Windows / Linux / macOS 三个带 GUI 的发布构建；
+- Windows / Linux / Linux ARM64 / macOS 四个带 GUI 的发布构建；
 - 1 个 Windows Lite（无 GUI）构建：`dytes-windows-lite.exe`，构建 `lite/` 独立项目，
   使用 rust-win7 工具链，目标 Windows 7 兼容；不链接 Slint / OpenGL / aws-sdk；
 - 1 个 Linux 无 GUI 的 Action 构建。
+
+发布产物后缀按平台固定：Windows `.exe`、桌面 Linux `.bin`、Linux ARM64 `.arm`、
+macOS `.app`，并在 `dytes.json` 的 `platform-exports` 中按 `windows` / `linux` /
+`arm` / `macos` 声明。
 
 Lite 版本只发布到版本化目录与 GitHub Release（`core/dytes/<version>/windows/dytes-lite.exe`），
 不进入 `latest` 清单，`self-update` 仍指向完整版。`dytes setup` 与双击安装在 Lite
@@ -98,7 +103,7 @@ git tag vX.Y.Z
 git push origin main --tags
 ```
 
-GitHub Actions 会构建三平台产物并更新 `latest` 清单；之后可用 `dytes self-update` 升级自身。
+GitHub Actions 会构建各平台产物并更新 `latest` 清单；之后可用 `dytes self-update` 升级自身。
 
 ## License
 

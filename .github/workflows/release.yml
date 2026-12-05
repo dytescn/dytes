@@ -183,6 +183,14 @@ jobs:
             binary: dytes
             artifact: dytes-linux.bin
             package: dytes.bin
+          # 桌面 Linux ARM64（aarch64）单独构建，产物后缀为 `.arm`。
+          # GitHub 托管的 arm64 runner：公共仓库 4 vCPU；私有仓库按标准 runner
+          # 计费（2 vCPU）。
+          - os: ubuntu-22.04-arm
+            platform: arm
+            binary: dytes
+            artifact: dytes-arm.arm
+            package: dytes.arm
           # macos-latest 当前是 Apple Silicon：先原生构建 arm64，再交叉构建 x86_64，
           # 最后 lipo 合并为 universal2，覆盖 Intel Mac 无法运行的问题。
           # 注意：macos-14 已于 2026-11 退役（configuration not supported），
@@ -832,7 +840,7 @@ jobs:
             return 1
           }
 
-          for entry in windows:dytes.exe linux:dytes.bin macos:dytes.app; do
+          for entry in windows:dytes.exe linux:dytes.bin arm:dytes.arm macos:dytes.app; do
             platform="${entry%%:*}"
             file="${entry#*:}"
             check_status "$base/$version/$platform/$file?t=$(date +%s)"
@@ -848,7 +856,7 @@ jobs:
           check_status "$base/$version/windows/dytes-lite.exe.sha256?t=$(date +%s)"
 
           echo "检查 latest 内容与版本化产物一致..."
-          for entry in windows:dytes.exe linux:dytes.bin macos:dytes.app; do
+          for entry in windows:dytes.exe linux:dytes.bin arm:dytes.arm macos:dytes.app; do
             platform="${entry%%:*}"
             file="${entry#*:}"
             latest_sum=""

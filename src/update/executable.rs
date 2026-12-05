@@ -1,7 +1,7 @@
 //! 可执行程序的平台后缀与命令入口。
 //!
-//! 发布产物按平台命名：Windows `.exe`、Linux `.bin`、macOS `.app`；
-//! Linux / macOS 上额外创建无后缀命令入口（例如 `dytes.bin` → `dytes`），
+//! 发布产物按平台命名：Windows `.exe`、桌面 Linux `.bin`、Linux ARM64 `.arm`、
+//! macOS `.app`；Unix 上额外创建无后缀命令入口（例如 `dytes.bin` → `dytes`），
 //! 使命令行始终使用 `dytes`，不带平台后缀。
 
 use anyhow::Result;
@@ -13,14 +13,15 @@ use std::path::Path;
 
 /// 去掉发布产物的平台后缀，得到命令入口名。
 ///
-/// `.exe` 由 Windows 自身解析，不需要别名；`.bin` / `.app` 返回无后缀名。
+/// `.exe` 由 Windows 自身解析，不需要别名；`.bin` / `.arm` / `.app` 返回无后缀名。
 pub fn command_alias(filename: &str) -> Option<&str> {
     filename
         .strip_suffix(".bin")
+        .or_else(|| filename.strip_suffix(".arm"))
         .or_else(|| filename.strip_suffix(".app"))
 }
 
-/// 为 `.bin` / `.app` 产物创建无后缀命令入口（Unix）。
+/// 为 `.bin` / `.arm` / `.app` 产物创建无后缀命令入口（Unix）。
 ///
 /// exFAT / FAT32 不支持符号链接（`symlink(2)` 返回 EPERM），此时依次回退为
 /// shell 包装脚本、复制产物，避免命令入口创建失败中断整个安装 / 更新。
@@ -100,6 +101,7 @@ mod tests {
     #[test]
     fn strips_platform_suffixes() {
         assert_eq!(command_alias("dytes.bin"), Some("dytes"));
+        assert_eq!(command_alias("dytes.arm"), Some("dytes"));
         assert_eq!(command_alias("cyctron.app"), Some("cyctron"));
         assert_eq!(command_alias("dytes.exe"), None);
         assert_eq!(command_alias("database.dll"), None);

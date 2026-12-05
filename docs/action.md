@@ -6,7 +6,8 @@
 
 | runner | 资产 |
 | --- | --- |
-| Linux | `dytes-action.bin`（无 GUI） |
+| Linux（x64） | `dytes-action.bin`（无 GUI） |
+| Linux（ARM64） | `dytes-arm.arm`（带 GUI 的发布产物，CLI 用法相同） |
 | Windows | `dytes-windows.exe` |
 | macOS | `dytes-macos.bin` |
 
@@ -113,6 +114,7 @@ export PATH="${RUNNER_TEMP}/dytes-bin:${PATH}"
 dytes publish
 ```
 
-`dytes-action.bin` 是无 GUI 的 Linux 构建，只支持 `ubuntu-latest`（或兼容的
-Linux runner）；不支持 `install --gui` / `update --gui`。它只上传到 GitHub
+`dytes-action.bin` 是无 GUI 的 Linux x64 构建，只支持 `ubuntu-latest`（或兼容的
+x64 Linux runner）；ARM64 runner 使用 `dytes-arm.arm`（带 GUI 的构建，`--gui`
+相关功能仍依赖桌面会话）。`dytes-action.bin` 只上传到 GitHub
 Release，不写入 S3 自更新清单。

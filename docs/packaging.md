@@ -8,19 +8,24 @@
 ## 1. 当前打包命令
 
 发布入口是 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，由
-`v*` tag 或手动触发，共 5 个构建：
+`v*` tag 或手动触发，共 6 个构建：
 
 | job | runner | 命令 | 产物 |
 | --- | --- | --- | --- |
 | `build`（Windows） | `windows-latest`（MSVC） | `cargo build --release --locked --features gui` | `dytes-windows.exe`（上传为 `dytes.exe`） |
 | `build`（Linux） | `ubuntu-22.04` | 同上 | `dytes-linux.bin`（上传为 `dytes.bin`） |
+| `build`（Linux ARM64） | `ubuntu-22.04-arm` | 同上 | `dytes-arm.arm`（上传为 `dytes.arm`） |
 | `build`（macOS） | `macos-latest` | 同上 | `dytes-macos.bin`（上传为 `dytes.app`） |
 | `build-action`（Linux） | `ubuntu-22.04` | `cargo build --release --locked`（**无 GUI**） | `dytes-action.bin` |
 | `build-windows-lite`（Windows） | `windows-latest` | `cd lite && cargo build --release --locked`（**无 GUI**，rust-win7 工具链） | `dytes-windows-lite.exe` |
 
-三个 GUI 构建在编译前安装 Unix 依赖（Linux 为 `cmake ninja-build pkg-config`、
+四个 GUI 构建在编译前安装 Unix 依赖（Linux 为 `cmake ninja-build pkg-config`、
 `libxkbcommon-dev`、X11 / Wayland、EGL / GL、`libfontconfig1-dev`、
 `libfreetype6-dev`；macOS 为 `cmake ninja pkg-config`），仅用于**编译**。
+
+产物后缀按平台固定：`windows` → `.exe`、桌面 `linux` → `.bin`、
+桌面 Linux ARM64（`arm`）→ `.arm`、`macos` → `.app`；`dytes.json` 的
+`platform-exports` 按同样的平台键声明。
 
 发布前的校验：
 
@@ -35,6 +40,8 @@
 产物分发：`core/dytes/<version>/<platform>/`（版本化）、
 `core/dytes/latest/<platform>/`（别名）、`core/dytes/dytes.json`（清单）、
 `latest/version.js`（官网），随后刷新 CDN（见 `purge-cache.yml`）。
+`<platform>` 取 `windows` / `linux` / `arm` / `macos`，ARM64 对应
+`core/dytes/<version>/arm/dytes.arm`。
 
 Windows Lite 只上传到 `core/dytes/<version>/windows/dytes-lite.exe`（+ `.sha256`）
 并进入 GitHub Release，**不进入 `latest` 与清单**：`self-update` 始终指向完整版，
@@ -63,6 +70,12 @@ Lite 是独立项目 `lite/`，使用 `Fenex/setup-rust-win7`（`1.99.0-win7.1`�
 
 把安装目录放在 exFAT / FAT32 移动硬盘时另有符号链接限制，已在 I-20 处理
 （回退为 shell wrapper），不属于依赖问题。
+
+**Linux ARM64（`arm` 平台）**：在 `ubuntu-22.04-arm` 原生构建，产物 `dytes.arm`，
+运行时依赖与 x86_64 Linux 相同（glibc ≥ 2.35、X11 / Wayland、OpenGL、fontconfig）。
+发布时同样执行 `readelf` GLIBC 基线门禁；安装后创建无后缀 `dytes` 命令入口。
+`current_platform()` 在 Linux aarch64 上自动返回 `arm`，因此 `self-update` /
+`update` 会下载 `arm/dytes.arm`，不会误取 x86_64 的 `linux/dytes.bin`。
 
 ### 2.2 Windows
 
@@ -96,6 +109,7 @@ Windows 是“换电脑不能运行”反馈最集中的平台，且两种原因
 | M2 | 未签名 / 未公证 | 任意 macOS 下载 | “无法验证开发者”，需右键打开 | 本页 2.3 |
 | L1 | glibc 过低 | CentOS 7 / 旧发行版（glibc < 2.35） | `GLIBC_2.35 not found` | 本页 2.1 |
 | L2 | 缺少图形 / 字体库 | 无桌面会话、精简容器 | GUI 启动失败；CLI 可用 | 本页 2.1 |
+| L3 | 在 x86_64 Linux 上下载了 ARM 包 | 手动指定 `--platform arm` 或使用 `DYTES_PLATFORM=arm` | 执行时报 `Exec format error` | 本页 2.1 |
 | R1 | runner 漂移 | GitHub 更新 `*-latest` 镜像 | 新版本突然要求更高 glibc / 更新 Windows SDK | 第 5 节 |
 
 历史教训：I-05（GitHub #20 / #22）记录过构建机升级把 glibc 基线抬到 2.43 导致产物不可运行，

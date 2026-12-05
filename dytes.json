@@ -1,7 +1,7 @@
 {
   "name": "dytes",
   "uuid": "e73fdb52-ae2f-49d6-9bac-a77e1952b229",
-  "version": "0.2.32",
+  "version": "0.2.33",
   "description": "Design software package management tool",
   "keywords": [
     "piksel",
@@ -18,6 +18,9 @@
     },
     "linux": {
       "./target/release/dytes": "dytes.bin"
+    },
+    "arm": {
+      "./target/release/dytes": "dytes.arm"
     },
     "macos": {
       "./target/release/dytes": "dytes.app"

@@ -53,10 +53,11 @@ fn timestamp_secs() -> u64 {
 
 /// 安装目录里的 dytes 可执行文件。
 ///
-/// core 包安装时 Windows 为 `dytes.exe`，Linux / macOS 为 `dytes.bin` /
-/// `dytes.app` 并创建无后缀入口；按优先级查找，兼容旧安装。
+/// core 包安装时 Windows 为 `dytes.exe`，Linux / Linux ARM64 / macOS 为
+/// `dytes.bin` / `dytes.arm` / `dytes.app` 并创建无后缀入口；按优先级查找，
+/// 兼容旧安装。
 fn installed_dytes_path(install_dir: &Path) -> Option<PathBuf> {
-    ["dytes", "dytes.exe", "dytes.bin", "dytes.app"]
+    ["dytes", "dytes.exe", "dytes.bin", "dytes.arm", "dytes.app"]
         .iter()
         .map(|name| install_dir.join(name))
         .find(|path| path.is_file())

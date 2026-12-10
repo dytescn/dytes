@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | `--dir <path>` | install / update / publish / init | 工作目录，默认当前目录 |
 | `[DIR]` | check / test | 包目录，默认当前目录 |
-| `--platform <platform>` | publish / check / test | `windows` / `linux` / `macos`，别名会归一化 |
+| `--platform <platform>` | publish / check / test | `windows` / `linux` / `arm` / `macos`，别名会归一化 |
 | `--json` | 除 `config unset` 外的主要命令 | 机器可读输出 |
 | `--offline` | install / update | 不访问网络；范围见各命令文档 |
 | `--force` | install / publish / self-update / init | 覆盖或重装 |

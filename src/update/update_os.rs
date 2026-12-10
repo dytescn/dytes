@@ -32,7 +32,7 @@ fn ensure_executable_if_binary(path: &Path) -> Result<()> {
         .to_ascii_lowercase();
     if matches!(
         ext.as_str(),
-        "json" | "md" | "ts" | "txt" | "toml" | "yml" | "yaml" | "dll" | "so" | "dylib"
+        "json" | "md" | "ts" | "txt" | "toml" | "yml" | "yaml" | "dll" | "so" | "alib" | "dylib"
     ) {
         return Ok(());
     }

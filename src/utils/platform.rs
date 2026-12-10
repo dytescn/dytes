@@ -80,8 +80,8 @@ fn looks_like_executable(filename: &str) -> bool {
 
 /// 校验平台专用导出文件的后缀。
 ///
-/// 只关注可执行产物：若导出里存在无后缀 / `.exe` / `.bin` / `.app` 的文件，
-/// 则至少要求一个文件以当前平台后缀结尾。`.html`、`.dll`、`.so`、`.json`
+/// 只关注可执行产物：若导出里存在无后缀 / `.exe` / `.bin` / `.arm` / `.app` 的文件，
+/// 则至少要求一个文件以当前平台后缀结尾。`.html`、`.dll`、`.so`、`.alib`、`.json`
 /// 等资源文件不参与校验；纯资源包直接通过。
 pub fn validate_platform_exports(
     exports: &HashMap<String, String>,

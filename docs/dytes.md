@@ -71,8 +71,8 @@ tests/             集成测试
 - 设计插件的 `mcp` 字段固定为 `mcp.json`，MCP 工具的文件布局、字段与校验规则
   见 [mcp.md](mcp.md)；
 - `checksums` 记录普通产物的抽样校验；大文件（>30 MiB 且非可执行 / 库文件）
-  使用 `large-files` 记录分片描述，与 `checksums` 二选一，分片布局与字段见
-  [feature/large-file-chunks.md](feature/large-file-chunks.md)。
+  规划使用 `large-files` 记录分片描述（**尚未实现**），与 `checksums` 二选一，
+  分片布局与字段见 [feature/large-file-chunks.md](feature/large-file-chunks.md)。
 
 ### 3.3 锁文件 `dytes.lock`
 
@@ -108,7 +108,21 @@ tests/             集成测试
 `arm64` / `aarch64` 归一化为 `arm`。桌面 Linux ARM64 自动识别为 `arm`，
 其他平台仍为 `windows` / `linux` / `macos`。
 发布与安装按 `platform-exports` 选择文件，未配置时回退 `exports`。
-平台产物后缀：`windows` → `.exe`、`linux` → `.bin`、`arm` → `.arm`、`macos` → `.app`。
+
+产物后缀按平台与用途固定：
+
+| 平台 | 可执行产物 | 动态库 | 说明 |
+| --- | --- | --- | --- |
+| `windows` | `.exe` | `.dll` | Windows（含 Windows on ARM） |
+| `linux` | `.bin` | `.so` | x86_64 桌面 Linux |
+| `arm` | `.arm` | `.alib` | 桌面 Linux ARM64（aarch64） |
+| `macos` | `.app` | `.dylib` | universal2（Apple Silicon 与 Intel） |
+
+**ARM 动态库规范**：所有由 dytes 管理的 `arm` 平台动态库统一以 `.alib` 结尾
+（例如 `info_lib.alib`），用于 `sys` 包发布、安装到 `libary/` 以及 FFI 加载。
+为兼容早期按 `.so` 发布的包，`libary/` 查找顺序为 `.alib` → `.so`；
+`update_sys` 在无平台目录的旧布局下会把 `.so` / `.alib` 归一化为 `.alib`。
+Windows ARM 与 macOS Apple Silicon 不是 `arm` 平台，仍分别使用 `.dll` / `.dylib`。
 
 ## 7. 约束
 

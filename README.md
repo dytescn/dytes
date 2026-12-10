@@ -24,7 +24,7 @@ Design software package management tool: a single Rust binary that installs, upd
 | --- | --- |
 | Windows | 完整版要求 Windows 10 及以上（产物含 Win10-only API，Windows 7 / 8.1 会在加载器阶段报 `0xC0000139`，详见 [docs/issues.md](docs/issues.md) I-22）。低配机器与 Win7 方向请用 **Windows Lite**（无 GUI，构建于 `lite/`，待实机验证） |
 | Linux | glibc ≥ 2.35（Ubuntu 22.04 / Debian 12 及更新）；GUI 需要 X11 或 Wayland、OpenGL、fontconfig |
-| Linux ARM64 | glibc ≥ 2.35（aarch64 桌面发行版）；运行时依赖同 Linux，产物后缀 `.arm` |
+| Linux ARM64 | glibc ≥ 2.35（aarch64 桌面发行版）；运行时依赖同 Linux，产物后缀 `.arm`，动态库后缀 `.alib` |
 | macOS | macOS 11 及以上，universal2（Apple Silicon 与 Intel 均可运行） |
 
 ## 快速开始
@@ -77,8 +77,9 @@ macOS `.app`，并在 `dytes.json` 的 `platform-exports` 中按 `windows` / `li
 `arm` / `macos` 声明。
 
 Lite 版本只发布到版本化目录与 GitHub Release（`core/dytes/<version>/windows/dytes-lite.exe`），
-不进入 `latest` 清单，`self-update` 仍指向完整版。`dytes setup` 与双击安装在 Lite
-版本中同样可用；Lite 不提供 `publish` / `check` / `test` 与 `--gui`。
+不进入 `latest` 清单。0.2.32 起 Lite 的 `self-update` 与 `update` 更新自身时固定下载
+`dytes-lite.exe`，不会再被完整版覆盖；0.2.31 及更早的 Lite 仍会被替换为完整版，需先手动升级。
+`dytes setup` 与双击安装在 Lite 版本中同样可用；Lite 不提供 `publish` / `check` / `test` 与 `--gui`。
 
 各平台产物的系统依赖（glibc / VC++ 运行库 / 最低 Windows 版本 / macOS 架构）与
 降低依赖的改造方案见 [docs/packaging.md](docs/packaging.md)。

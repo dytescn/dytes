@@ -35,14 +35,14 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
    - 否则使用当前平台的 `platform-exports`，未配置时回退 `exports`。
 3. 生成上传计划：
    - 源文件、远程路径、是否存在、SHA-256 摘要；
-   - 大文件额外生成分片描述（`large` 字段）；
+   - 大文件额外生成分片描述（`large` 字段；规划，见 §8）；
    - 拒绝绝对路径、盘符与包含 `..` 的导出目标。
 4. `--dry-run`：打印计划；有缺失文件时返回 `3`。
 5. 正式发布：
    - 确保 `uuid`：缺失时生成并写回 `dytes.json`；
-   - 上传普通产物；大文件改为上传分片，最后写分片描述；
+   - 上传普通产物；大文件分片上传为规划项（见 §8），当前仍整文件上传；
    - 上传版本化清单与 `dytes.json`；
-   - 合并 `checksums` 与 `large-files`（按平台前缀）；
+   - 合并 `checksums`（`large-files` 为规划项，按平台前缀）；
    - 最后更新 `<type>/packages.json`。
 
 ## 4. 远程布局
@@ -57,7 +57,11 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
 `<prefix>` 由包类型决定：`app/`、`core/`、`system/`、`webs/`、
 `design_plugins/`、`design_soft/`、`models/`。
 
-大文件（>30 MiB 且非可执行 / 库文件）不走上述产物路径，改为内容寻址分片，
+按平台发布的 `sys` 包，动态库后缀必须与平台一致：Windows `.dll`、
+x86_64 Linux `.so`、`arm` `.alib`、macOS `.dylib`。所有 dytes 管理的 ARM
+动态库统一以 `.alib` 结尾（例如 `info_lib.alib`）。
+
+大文件（>30 MiB 且非可执行 / 库文件）的目标是内容寻址分片（**规划中**），
 见 §8。详细方案与清单字段见
 [../feature/large-file-chunks.md](../feature/large-file-chunks.md)。
 
@@ -130,7 +134,7 @@ large/<文件sha256>/<分片序号>       # 每片 1 MiB
 large/<文件sha256>/manifest.json    # 分片描述，最后上传
 ```
 
-- 可执行文件 / 库文件（`exe`、`bin`、`app`、`dll`、`so`、`dylib`、`lib` 等）
+- 可执行文件 / 库文件（`exe`、`bin`、`app`、`arm`、`dll`、`so`、`alib`、`dylib`、`lib` 等）
   以及无扩展名文件仍按普通文件上传；
 - 同一内容只上传一次；重复发布时读取远端 `manifest.json` 命中即跳过；
 - 分片信息写入 `dytes.json` 的 `large-files`，下载端据此重组并校验完整

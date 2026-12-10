@@ -106,6 +106,9 @@ dytes test [<dir>] [--type <type>] [--platform <platform>]
 - `database.so`、`kv_lib.so` 是 chatllm 依赖的包——**需要下载更新**到
   `.dytes/env/libary/`。
 
+> 上例为 x86_64 Linux。`arm` 平台的动态库统一使用 `.alib` 后缀
+> （例如 `chatllm.alib`），FFI 加载同时兼容旧的 `.so`。
+
 ## 5. 执行流程
 
 ### 5.1 准备测试目录
@@ -150,6 +153,9 @@ dytes test [<dir>] [--type <type>] [--platform <platform>]
    - 清单含 `checksums` 时校验 SHA-256 / 大小 / 采样模式；
    - 复制到演练目录；
 4. 对每个 `init` 脚本：校验路径、源文件并复制；
+   - 先按 `init` 的 basename 在导出目标中查找同名导出，找到时复制该导出的源文件
+     （例如 `init: ["./setup.json"]` 对应 `exports` 中 `./src/setup.json → setup.json`）；
+   - 找不到时回退为包内相对路径（兼容真正放在包目录里的 init 文件）；
 5. 写入并回读 `dytes.lock`；
 6. 未指定 `--keep` 时删除演练目录。
 

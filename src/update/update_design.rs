@@ -199,7 +199,11 @@ pub async fn update_design_info(
         fs::create_dir_all(&lib_dir)?;
         for dest_filename in exports.values() {
             let lower = dest_filename.to_ascii_lowercase();
-            if lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib") {
+            if lower.ends_with(".dll")
+                || lower.ends_with(".so")
+                || lower.ends_with(".alib")
+                || lower.ends_with(".dylib")
+            {
                 let src = format!("{}/{}", package_dir, dest_filename);
                 let dst = format!("{}/{}", lib_dir, dest_filename);
                 if std::path::Path::new(&src).exists() {
@@ -353,21 +357,27 @@ fn verify_mcp_libraries(package_dir: &str, app_dir: &str) -> Result<()> {
 
 fn verify_mcp_library(app_dir: &str, library: &str, expected_uuid: &str) -> Result<()> {
     let platform = crate::utils::platform::current_platform();
-    let ext = match platform.as_str() {
-        "windows" => "dll",
-        "macos" => "dylib",
-        _ => "so",
+    // arm 平台统一使用 `.alib`，同时兼容按 `.so` 发布的历史包。
+    let exts: &[&str] = match platform.as_str() {
+        "windows" => &["dll"],
+        "macos" => &["dylib"],
+        "arm" => &["alib", "so"],
+        _ => &["so"],
     };
-    let lib_path = Path::new(app_dir)
-        .join("libary")
-        .join(format!("{library}.{ext}"));
-    if !lib_path.is_file() {
+    let libary = Path::new(app_dir).join("libary");
+    let Some(_lib_path) = exts
+        .iter()
+        .map(|ext| libary.join(format!("{library}.{ext}")))
+        .find(|path| path.is_file())
+    else {
+        let tried: Vec<String> = exts.iter().map(|ext| format!("{library}.{ext}")).collect();
         anyhow::bail!(
-            "库文件不存在: {}；请在插件 dytes.json 的 dependencies-sys 中声明 {}",
-            lib_path.display(),
+            "库文件不存在: {}（尝试: {}）；请在插件 dytes.json 的 dependencies-sys 中声明 {}",
+            libary.display(),
+            tried.join(", "),
             library
         );
-    }
+    };
 
     let manifest_path = Path::new(app_dir)
         .join("libary")

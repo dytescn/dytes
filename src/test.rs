@@ -10,7 +10,7 @@
 
 use clap::Args;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -496,6 +496,27 @@ fn rehearse(
     }
 
     // 3. init 脚本必须存在且可复制；安装时会被放到包目录。
+    //
+    // `init` 记录的是安装后的文件名（例如 `./setup.json`），不一定对应包内
+    // 同名路径：web / 设计包通常用 `exports` 把 `./src/setup.json` 映射为
+    // `setup.json`。先按 basename 在导出目标中查找，找不到再回退到包内路径。
+    let init_exports: HashMap<String, String> = if manifest_only {
+        HashMap::new()
+    } else {
+        platform::select_exports(&outcome.config, &outcome.platform)
+            .map(|(selected, _)| {
+                selected
+                    .iter()
+                    .filter_map(|(source, dest)| {
+                        Path::new(dest)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| (name.to_string(), source.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let mut seen_init = HashSet::new();
     for script in &outcome.config.init {
         let path = Path::new(script);
@@ -508,11 +529,15 @@ fn rehearse(
             report.fail(label, "缺少文件名");
             continue;
         };
-        if !seen_init.insert(file_name.to_string_lossy().to_string()) {
+        let file_name_key = file_name.to_string_lossy().to_string();
+        if !seen_init.insert(file_name_key.clone()) {
             report.fail(label, "init 文件重复");
             continue;
         }
-        let source_rel = Path::new(script);
+        let source_rel = match init_exports.get(&file_name_key) {
+            Some(source) => Path::new(source.as_str()),
+            None => Path::new(script),
+        };
         if !is_safe_relative(source_rel) {
             report.fail(label, "源路径不安全（绝对路径或包含 ..）");
             continue;

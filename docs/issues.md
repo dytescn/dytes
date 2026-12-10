@@ -1,7 +1,8 @@
 # dytes 已知问题
 
 > 记录实际使用中遇到的阻塞问题、复现方式与修复方向。
-> 最近更新：2026-12-03（新增 I-23：Web 包 exports 目标含子目录时安装/更新必然失败）。
+> 最近更新：2026-12-10（发布 0.2.34：修复 I-25 GitHub #44 `dytes test` 的 init 解析、I-24 Linux ARM64 动态库统一 `.alib`；同步 I-22 L-02 为 0.2.32 已修复；0.2.33 已发布 ARM64 `.arm` 产物）。
+> 2026-12-03（I-23：Web 包 exports 目标含子目录时安装/更新必然失败，仍为 open）。
 > 2026-11-28（#37 的 Win7 问题已由新的 **Windows Lite**（`lite/` 分叉 + `Fenex/setup-rust-win7` 工具链）推进到“导入表无 Win8/10-only 符号、无 combase”，0.2.31 已发布 `dytes-windows-lite.exe`（约 8.4 MB）；仍需 Windows 7 实机验证，测试用例见 I-22 第 10 节。打包与系统依赖见 [packaging.md](packaging.md)）
 
 ---
@@ -1432,7 +1433,7 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 | 编号 | 风险 | 说明 | 处理建议 |
 | --- | --- | --- | --- |
 | L-01 | Win7 实机未验证 | CI 只检查了已知 6 类符号，无法覆盖全部 Win7 缺失 API | 按第 10 节在 Win7 SP1 实机回归 |
-| L-02 | **`self-update` 会把 Lite 替换成完整版** | `self-update` 读取 `platform-exports` 的 `windows/dytes.exe`（完整版），替换后在 Win7 上会重新 `0xC0000139` | 待修复：Lite 的 self-update 改为下载 `windows/dytes-lite.exe`，或提示“Lite 不支持自更新，请手动下载” |
+| L-02 | **`self-update` 会把 Lite 替换成完整版** | ≤0.2.31 的 `self-update` 读取 `platform-exports` 的 `windows/dytes.exe`（完整版），替换后在 Win7 上会重新 `0xC0000139` | **0.2.32 已修复**（`e8f06a9`）：Lite 的 `self-update` 与 `update` 更新自身时固定使用 `dytes-lite.exe`；0.2.31 及更早用户需手动升级一次 |
 | L-03 | `vendor/windows-core` 补丁维护 | 升级 `windows-core` 需重新把 3 个导出指向 `ole32.dll` | 升级依赖时按 `lite/README.md` 重新打补丁 |
 | L-04 | `lite/` 与主版本分叉 | 主版本 `src/` 变更不会自动进入 Lite | 合并前对照 `git log main -- src` 手动同步 |
 | L-05 | 第三方 action 供应链 | `Fenex/setup-rust-win7@v1` 非 GitHub 认证，下载自定义工具链 | 建议 pin 到 release/commit SHA，并评估信任 |
@@ -1456,7 +1457,7 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 | W7-05 | `install core cyctron` | 从 S3 下载、SHA-256 校验、生成 `cyctron` 命令入口并可用 |
 | W7-06 | `install core piksel`（或本地离线包） | 依赖按计划安装；`--offline` 时正确使用本地清单/产物 |
 | W7-07 | `update --check` | 读取 `core/dytes`/依赖清单并输出 JSON/文本；无 Win10 API 崩溃 |
-| W7-08 | `self-update` | **当前预期**：Lite 被替换为完整版，随后 Win7 启动失败（见 L-02）；修复后预期：升级为新版 Lite 或明确提示不支持 |
+| W7-08 | `self-update` | 0.2.32+ Lite：升级为同版本/新版 Lite，替换后仍可启动；0.2.31 及更早：会被替换为完整版并启动失败（见 L-02） |
 | W7-09 | 断网 / S3 返回 5xx（mock endpoint） | 下载重试并指数退避；4xx 快速失败；不误报“缺少运行库” |
 | W7-10 | 安装目录含空格与中文（如 `D:\我的 工具\dytes`） | 安装、PATH 写入、命令入口均正常 |
 | W7-11 | 已有旧版本时重复安装/覆盖 | 原子替换并保留备份；失败可回滚；配置不丢 |
@@ -1597,3 +1598,168 @@ sha256 `69933a9e…`，47973 B），下载内容完整，问题只在落盘路�
 - `funxdata/videoplayer` issue 002（`issues/002-web-package-install-fails.md`）：
   发布侧已解决，安装失败归因于本条目；
 - 与 Windows 上「index.html 1973 B vs 2014 B」的换行差异是两个独立问题。
+
+---
+
+## I-24 Linux ARM64（`arm` 平台）动态库未统一 `.alib`，安装与加载链路不识别该后缀
+
+**发现日期**：2026-12-10（随 0.2.33 ARM64 发布核查）
+**影响版本**：0.2.33 及更早（Linux ARM64 / `arm` 平台）
+**影响包**：所有为 `arm` 平台发布、动态库以 `.alib` 命名的 `sys` 包与设计插件包
+**严重程度**：P1 —— 按规范发布的 ARM 库无法被复制到 `libary/`、MCP 校验直接失败、FFI 加载不到；同时 arm 与 x86_64 的 `.so` 同名，无法区分架构
+**状态**：已修复（0.2.34 发布；待 ARM64 实机回归）
+
+### 1. 现象
+
+0.2.33 已支持 Linux ARM64 打包（`arm` 平台，可执行产物 `.arm`），但动态库链路仍按
+x86_64 的 `.so` 处理。`docs/packaging.md`、`docs/requirements/large-file-chunks.md`
+等文档已约定 **所有 dytes 管理的 ARM 动态库以 `.alib` 结尾**，代码路径却未跟上：
+
+| 链路 | 旧行为 |
+| --- | --- |
+| `update_sys` 安装 sys 包 | `get_lib_extension()` 在 aarch64 上返回 `so`；`match_lib_filename` 只识别 `dll/so/dylib`，`.alib` 保持原名，不会被归一化为平台后缀 |
+| `update_design` 复制插件库 | 只匹配 `.dll` / `.so` / `.dylib`，`.alib` 不会复制到 `<应用根>/libary/` |
+| `update_design` MCP 库校验 | arm 上按 `libary/<library>.so` 查找，报 `库文件不存在: …/libary/x.so` |
+| `update_os` 可执行位处理 | `.alib` 不在“库文件”列表，可能被当成可执行产物尝试 `chmod +x` |
+| `utils/ffi` 加载 | arm 只尝试 `<library>.so` / `lib<library>.so`，`.alib` 加载失败 |
+
+后果：
+
+- 按规范发布 `info_lib.alib` 等 ARM 库后，`dytes install` / `dytes update` 能下载，
+  但插件库不会被放进 `libary/`，MCP 工具在校验阶段即中止安装；
+- 即使库文件已在 `libary/`，FFI 也找不到，表现为运行期插件加载失败；
+- 若继续沿用 `.so`，arm 与 x86_64 的库文件名完全相同，同一发布目录 / `libary/`
+  无法区分架构；在错误架构上只会在 `dlopen` 时报 `wrong ELF class: ELFCLASS64/32`。
+
+### 2. 根因
+
+动态库扩展名在多个模块中硬编码为 `dll` / `so` / `dylib`，没有 `arm` 分支，
+与已有文档规范及 `0.2.33` 的 `arm` 平台支持不一致。
+
+### 3. 修复
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/update/update_sys.rs` | aarch64 Linux 的 `get_lib_extension()` 返回 `alib`；`match_lib_filename` 识别 `.alib` 并统一重命名为平台后缀 |
+| `src/utils/ffi.rs` | arm 依次尝试 `<library>.alib`、`lib<library>.alib`，再回退 `<library>.so`、`lib<library>.so` |
+| `src/update/update_design.rs` | 插件库复制列表加入 `.alib`；MCP 校验在 arm 上按 `.alib` → `.so` 查找，失败时列出尝试过的文件名 |
+| `src/update/update_os.rs` | 可执行位处理把 `.alib` 视为库文件，跳过 `chmod +x` |
+| `src/utils/platform.rs` | 修正平台导出校验注释，明确 `.alib` 属于资源文件、不参与可执行产物后缀校验（逻辑本身无需改动） |
+
+配套文档已同步：`README.md`、`docs/packaging.md`、`docs/dytes.md`、
+`docs/commands/install.md`、`docs/commands/publish.md`、`docs/commands/test.md`、
+`docs/mcp.md`、`docs/mcp-official.md`、`docs/feature/large-file-chunks.md`、
+`docs/requirements/large-file-chunks.md`。
+
+### 4. 兼容性
+
+- **旧 `.so` 包**：`arm` 上仍可安装与加载 —— FFI 与 MCP 校验都保留 `.so` 回退；
+  `update_sys` 在无平台目录的旧布局下，下载路径会把 `.so` / `.alib` 归一化为
+  `alib`（本地仍按清单原名保存）；
+- **新包**：发布侧应使用 `.alib`（例如 `info_lib.alib`）。`.alib` 只是 dytes 约定的
+  命名，ELF 加载器按路径加载、不依赖扩展名；
+- **其它平台不受影响**：Windows（含 Windows on ARM）仍为 `.dll`，macOS 为 `.dylib`，
+  x86_64 Linux 为 `.so`。
+
+### 5. 验证与待办
+
+- [x] `cargo check --all-targets` 通过（2026-12-10）；
+- [ ] Linux ARM64 实机：`dytes install` / `dytes update` 安装按 `.alib` 发布的
+  `sys` 包与设计插件，确认库复制到 `libary/`、MCP 校验通过、FFI 可加载；
+- [ ] 同机回归旧 `.so` 包，确认回退路径未破坏；
+- [ ] 随下一版本发布后，在 `packaging.md` 的发布检查清单中补充 `.alib` 产物说明。
+
+### 6. 关联
+
+- 0.2.33 ARM64 打包：commit `13d850d`（`arm` 平台产物 `.arm`）；
+- `docs/packaging.md` §2/§3（平台后缀与 ARM64 构建）；
+- `docs/requirements/large-file-chunks.md`（库扩展名列表已含 `alib`）。
+
+---
+
+## I-25 GitHub #44：`dytes test` 把 `init` 当作包内源文件，web 包自检必然失败
+
+**发现日期**：2026-12-10（GitHub #44，dytescn/ui 的 6 个 web 包）
+**影响版本**：0.2.33 及更早
+**影响包**：`chat_ui` 1.0.19、`init` 1.0.25、`material` 1.0.8、`plugins` 1.0.13、
+`setting` 1.0.15、`workspace` 1.0.9（以及所有相同布局的 web 包）
+**严重程度**：P1 —— 发布前门禁 `dytes test` 对这类包 100% 失败，无法作为上线检查
+**状态**：已修复（0.2.34 发布）
+
+### 1. 现象
+
+对上述 6 个 web 包逐个执行 `dytes test --json`，全部在同一项失败：
+
+```text
+源文件缺失: D:\codes\github\dytescn\ui\chat_ui\./setup.json
+label: init 脚本 ./setup.json
+passed: false
+exit status 3
+```
+
+它们的清单都是：
+
+```json
+{
+  "exports": {
+    "./src/setup.json": "setup.json",
+    "./assets/xxx.js": "xxx.js"
+  },
+  "init": ["./setup.json"]
+}
+```
+
+`dytes check` 与实际的 `dytes update` 均正常，只有 `dytes test` 失败。
+
+### 2. 根因
+
+`dytes test` 的演练把 `init` 直接当成包目录内的源文件：
+
+```rust
+let source_rel = Path::new(script);
+let source_path = dir.join(source_rel);   // <pkg>/./setup.json
+```
+
+但安装语义中，`init` 记录的是**安装后的文件名**：
+
+- `src/update/update_webs.rs` 用 `Path::new(init_script).file_name()` 拼 S3 路径，
+  下载到 `web/<name>/`；
+- `src/update/update_setup.rs` 执行 `web_dir.join(script.trim_start_matches("./"))`。
+
+因此 `./setup.json` 对应的是 `exports` 中 `./src/setup.json → setup.json` 的安装产物，
+包目录下并不存在 `setup.json`。测试的源文件检查与安装语义不一致。
+
+### 3. 修复
+
+`src/test.rs` 的演练逻辑在检查 `init` 时：
+
+1. 先按 `init` 的 basename 在当前平台导出目标中查找同名导出；
+2. 找到时复制该导出的源文件（仍做路径安全校验）；
+3. 找不到时回退到包目录内的 `dir.join(script)`，兼容真正的包内 init 文件。
+
+安装侧的下载 / 执行路径未改动。新增测试：
+
+- `tests/cli_test.rs::test_init_resolves_exported_setup_file`：`exports` 映射 +
+  `init: ["./setup.json"]` 返回 0，且 `setup.json` 落到演练目录；
+- `tests/cli_test.rs::test_init_supports_package_local_script`：包内真实 init 文件
+  仍可回退找到并复制；
+- 既有 `test_rejects_missing_init_script`：导出与包内都没有时仍返回 3。
+
+`docs/commands/test.md` §5.4 已同步解析顺序。
+
+### 4. 验证
+
+- `cargo test --locked --test cli_test`：20 个用例全部通过（含新增 2 个）；
+- 全量 `cargo test --locked` 通过；
+- CLI 冒烟（复刻 issue 中的 `chat_ui` 清单，`exports: ./src/setup.json → setup.json`、
+  `init: ["./setup.json"]`）：`dytes test` 退出码 `0`，`setup.json` 落到
+  `.dytes/rehearsal/web/chat_ui/setup.json`；
+- 同一包去掉 `setup.json` 导出后返回 `3`；把 `init` 写成包内真实存在的
+  `./setup.json`（不放 `exports`）时返回 `0` 并复制到演练目录。
+- `init` 只支持 `setup.json`：`update_setup::execute_init_script` 对非 `.json`
+  路径直接报错，测试与文档不再使用 `.bat` / JS 脚本作为示例。
+
+### 5. 关联
+
+- GitHub #44 `test: web 包 init: ["./setup.json"] 被当作包内源文件，导致所有 web 包自检失败`；
+- `docs/commands/test.md`（安装演练）、`docs/commands/install.md`（web 安装布局）。

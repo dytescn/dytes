@@ -31,13 +31,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check package
-        uses: dytescn/dytes@v0.2.28
+        uses: dytescn/dytes@v0.2.34
         with:
           command: check
           dir: .
 
       - name: Publish
-        uses: dytescn/dytes@v0.2.28
+        uses: dytescn/dytes@v0.2.34
         with:
           command: publish
           dir: .
@@ -58,7 +58,7 @@ jobs:
 
 ```yaml
       - name: Preview
-        uses: dytescn/dytes@v0.2.28
+        uses: dytescn/dytes@v0.2.34
         with:
           command: publish
           args: --dry-run
@@ -70,7 +70,7 @@ jobs:
 
 ```yaml
       - name: Publish Linux
-        uses: dytescn/dytes@v0.2.28
+        uses: dytescn/dytes@v0.2.34
         with:
           command: publish
           args: --platform linux
@@ -89,7 +89,7 @@ jobs:
 
 ```yaml
       - name: Publish
-        uses: dytescn/dytes@v0.2.28
+        uses: dytescn/dytes@v0.2.34
         with:
           command: publish
         env:

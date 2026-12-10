@@ -216,7 +216,7 @@ dytes 当前的 `mcp.json` **不是** MCP 协议实现，而是一份**静态工
 | 发现 | 宿主读包目录的 `mcp.json`，按 `tools` 数组遍历 |
 | 工具枚举 | 字符串（引用 `*.json` 工具描述文件）或内联对象 |
 | 工具字段 | `name`（非空）、`ffi_symbol`、`inputSchema`、`outputSchema`（后两者只验对象） |
-| 调用 | 宿主加载 `libary/<library>.<ext>`，调用 C ABI 符号，输入 JSON 字符串，输出 64 KiB 缓冲 |
+| 调用 | 宿主加载 `libary/<library>.<ext>`（Windows `.dll`、x86_64 Linux `.so`、`arm` `.alib`、macOS `.dylib`），调用 C ABI 符号，输入 JSON 字符串，输出 64 KiB 缓冲 |
 | 绑定 | `transport.library` + `transport.library_uuid`，安装时校验库存在且 UUID 一致 |
 | 返回 | `{code, data, msg}`，`code == 200` 为成功；符号可补 `post_` 前缀 |
 | 生命周期 | 无会话、无版本协商；安装后用 FFI 调 `plugin_lib` 登记能力 |

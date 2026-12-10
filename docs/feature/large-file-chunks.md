@@ -179,7 +179,7 @@ large/<sha256>/manifest.json
 | --- | --- |
 | 现有发布链路依赖普通路径 | 平台后缀校验、执行位、命令别名、self-update 都按普通产物处理 |
 | 可执行产物频繁变化 | 每次构建内容都可能变，内容去重收益低 |
-| 库文件需要平台替换 | `sys` 包会按平台匹配 `.dll` / `.so` / `.dylib` 并重命名 |
+| 库文件需要平台替换 | `sys` 包会按平台匹配 `.dll` / `.so` / `.alib` / `.dylib` 并重命名 |
 | 安全与可预期 | 可执行文件保持单一对象，便于校验与回滚 |
 | 无扩展名无法可靠区分 | 按可执行文件处理更安全 |
 
@@ -1019,6 +1019,7 @@ chunk_size: == CHUNK_SIZE
 | `should_chunk("a.dat", 30 MiB + 1)` | true |
 | `should_chunk("a.exe", 100 MiB)` | false |
 | `should_chunk("a.dll", 100 MiB)` | false |
+| `should_chunk("a.alib", 100 MiB)` | false |
 | `should_chunk("dytes", 100 MiB)` | false |
 | `should_chunk("a.mp4", 100 MiB)` | true |
 | `chunk_key("abc", 0)` | `large/abc/0` |

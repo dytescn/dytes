@@ -89,6 +89,9 @@ dytes install --gui [--dir <path>] [--launch]
 | `design_soft` | `apps/<name>/` | `design_soft/` | `design_soft/packages.json` |
 | `model` | `models/<name>/` | `models/` | `models/packages.json` |
 
+`sys` 包的动态库文件名按平台使用固定后缀：Windows `.dll`、x86_64 Linux `.so`、
+`arm` `.alib`、macOS `.dylib`；所有 dytes 管理的 ARM 动态库统一以 `.alib` 结尾。
+
 ## 5. 输出与退出码
 
 正常输出示例：

@@ -27,6 +27,10 @@
 桌面 Linux ARM64（`arm`）→ `.arm`、`macos` → `.app`；`dytes.json` 的
 `platform-exports` 按同样的平台键声明。
 
+动态库后缀同样按平台区分：`windows` → `.dll`、`linux` → `.so`、
+`arm` → `.alib`、`macos` → `.dylib`。所有 dytes 管理的 ARM 动态库统一以
+`.alib` 结尾；FFI 加载与 `update_sys` 兼容历史 `.so` 命名。
+
 发布前的校验：
 
 - `preflight`：`dytes.json` / `Cargo.toml` / `Cargo.lock` 版本一致、tag 匹配、
@@ -44,8 +48,10 @@
 `core/dytes/<version>/arm/dytes.arm`。
 
 Windows Lite 只上传到 `core/dytes/<version>/windows/dytes-lite.exe`（+ `.sha256`）
-并进入 GitHub Release，**不进入 `latest` 与清单**：`self-update` 始终指向完整版，
-Lite 用户升级后会得到完整版。
+并进入 GitHub Release，**不进入 `latest` 与清单**。0.2.32 起 Lite 的 `self-update`
+与 `update` 更新自身时固定选择 `dytes-lite.exe`（`IS_LITE` 分支），不会再被完整版
+覆盖；0.2.31 及更早的 Lite 会被替换为完整版，需先手动升级到 0.2.32+。
+完整版产物仍按清单导出。
 
 Lite 是独立项目 `lite/`，使用 `Fenex/setup-rust-win7`（`1.99.0-win7.1`）构建：
 去掉 Slint / Rfd / aws-sdk / dirs / windows crate，`windows-core` 用本地补丁指向
@@ -73,6 +79,7 @@ Lite 是独立项目 `lite/`，使用 `Fenex/setup-rust-win7`（`1.99.0-win7.1`�
 
 **Linux ARM64（`arm` 平台）**：在 `ubuntu-22.04-arm` 原生构建，产物 `dytes.arm`，
 运行时依赖与 x86_64 Linux 相同（glibc ≥ 2.35、X11 / Wayland、OpenGL、fontconfig）。
+ARM 动态库统一使用 `.alib` 后缀（`libary/<name>.alib`），FFI 加载兼容旧的 `.so`。
 发布时同样执行 `readelf` GLIBC 基线门禁；安装后创建无后缀 `dytes` 命令入口。
 `current_platform()` 在 Linux aarch64 上自动返回 `arm`，因此 `self-update` /
 `update` 会下载 `arm/dytes.arm`，不会误取 x86_64 的 `linux/dytes.bin`。

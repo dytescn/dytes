@@ -12,16 +12,18 @@
 | GUI | `gui` feature（Slint / rfd） | 移除；`--gui` 参数已删除 |
 | `build.rs` | 编译 `ui/*.slint` | 只注入 `UPYUN_*` 环境变量 |
 | Windows API | `windows` 0.62 | `windows-sys` 0.52（不再链接 combase/WinRT） |
-| 版本 / 发布 | `dytes-windows.exe` | `dytes-windows-lite.exe`（构建中） |
+| 版本 / 发布 | `dytes-windows.exe` | `dytes-windows-lite.exe`（0.2.31 起已发布） |
 
-## 当前状态（2026-11-28）
+## 当前状态（2026-12-10）
 
 - `cargo build --release` 在 `windows-latest` + `1.99.0-win7.1` 上成功；
-- 产物 **8,841,216 字节（约 8.4 MB）**（完整版约 32 MB）；
+- 0.2.31 发布产物 `dytes-windows-lite.exe` 为 **8,842,240 字节**（约 8.4 MB；完整版约 32 MB）；
 - `dumpbin /imports`：`ProcessPrng` / `WaitOnAddress` / `WakeByAddressSingle` /
   `GetSystemTimePreciseAsFileTime` / `RoOriginateErrorW` /
   `SystemParametersInfoForDpi` **全部消失**；
-- `combase.dll` **已消失**（latest run：`combase=False`）。
+- `combase.dll` **已消失**（latest run：`combase=False`）；
+- 0.2.32 起 `self-update` / `update` 更新自身时固定下载 `dytes-lite.exe`，不再被完整版覆盖；
+- **仍待 Windows 7 SP1 实机验证**（用例见 `docs/issues.md` I-22 第 10 节）。
 
 达成方式：
 
@@ -43,7 +45,7 @@ Lite 只保留：`install` / `update` / `self-update` / `config` / `setup` / `in
 
 1. **Windows 7 SP1 实机验证**：`--version` / `setup --offline` / `install` / `update --check`；
 2. 若实机仍缺符号，用 `dumpbin /imports` 对照 Win7 导出表继续收敛；
-3. 决定 Lite 的发布路径（GitHub Release + S3 版本化目录，不进 `latest` 清单）。
+3. 发布路径已确定为 GitHub Release + S3 版本化目录（不进 `latest` 清单），后续按此维护。
 
 ## 构建
 
@@ -52,7 +54,7 @@ cd lite
 cargo build --release --locked
 ```
 
-CI：`.github/workflows/lite-build.yml`（push `spike/win7-lite` 或手动触发）。
+CI：`.github/workflows/lite-build.yml`（push `main` 且改动 `lite/**`、push `spike/win7-lite` 或手动触发）。
 
 > 分叉目录的代价：主版本 `src/` 变更需要手动同步到 `lite/src/`；合并前请对照
 > `git log --oneline main -- src`。

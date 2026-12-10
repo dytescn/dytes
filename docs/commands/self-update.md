@@ -78,7 +78,7 @@ JSON：
 
 ## 7. 测试点
 
-- 平台二进制名选择（windows / linux / macos）；
+- 平台二进制名选择（windows / linux / arm / macos）；
 - S3 对象键拼接；
 - `--source cdn` 返回 `2`；
 - `--check` 不下载；

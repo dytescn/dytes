@@ -556,8 +556,10 @@ mod windows {
     fn parent_process_name() -> Option<String> {
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
-            let mut entry = PROCESSENTRY32W::default();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
 
             let mut processes: Vec<(u32, u32, String)> = Vec::new();
             let mut has_entry = Process32FirstW(snapshot, &mut entry).is_ok();

@@ -35,7 +35,17 @@ fn library_candidates(library: &str) -> Vec<String> {
     {
         vec![format!("{library}.dll")]
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        // arm 平台统一使用 `.alib`；同时兼容早期按 `.so` 发布的库。
+        vec![
+            format!("{library}.alib"),
+            format!("lib{library}.alib"),
+            format!("{library}.so"),
+            format!("lib{library}.so"),
+        ]
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
     {
         vec![format!("{library}.so"), format!("lib{library}.so")]
     }

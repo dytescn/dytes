@@ -73,7 +73,7 @@ dytes.json ──mcp──▶ mcp.json ──tools[]──┬─▶ "text_list.j
 ```text
 <package>/
 ├── dytes.json
-├── target/release/<name>.dll      # 插件 DLL（按平台扩展名）
+├── target/release/<name>.dll      # 插件 DLL（按平台扩展名：.dll/.so/.alib/.dylib）
 ├── mcp/
 │   ├── mcp.json                   # 工具清单
 │   ├── text_list.json             # 工具描述文件（引用形态）
@@ -110,6 +110,7 @@ dytes.json ──mcp──▶ mcp.json ──tools[]──┬─▶ "text_list.j
 | `tools` 中的字符串 | 只能是不带目录的文件名，且必须已被导出 | 已实现 |
 | 工具描述文件名 | 建议 `<snake_case 工具名>.json`，全包唯一 | 规划（未强制） |
 | 工具 `name` | 非空；建议 `snake_case`，同一 `mcp.json` 内唯一 | 已实现（唯一性、长度、字符集为警告） |
+| 动态库文件名 | 按平台后缀：Windows `.dll`、x86_64 Linux `.so`、`arm` `.alib`、macOS `.dylib` | 已实现（`arm` 兼容 `.so`） |
 
 ## 5. `dytes.json` 字段规范
 
@@ -413,7 +414,7 @@ dytes.json ──mcp──▶ mcp.json ──tools[]──┬─▶ "text_list.j
 1. 下载导出文件到 `<应用根>/plugins/<name>/`，并按 `checksums` 校验；
 2. 原样保存云端 `dytes.json`；
 3. **MCP 能力库校验**（见下）；
-4. 若为插件，把包内 `.dll` / `.so` / `.dylib` 复制到 `<应用根>/libary/`；
+4. 若为插件，把包内 `.dll` / `.so` / `.alib` / `.dylib` 复制到 `<应用根>/libary/`；
 5. 通过 FFI 调用 `plugin_lib` 的 `install_plugin` / `update_plugin`，
    同步 `plugins.db`、skills、prompts、taskflow 与 MCP 能力；
 6. 写 `dytes.lock`（失败则不写）。
@@ -427,7 +428,7 @@ dytes.json ──mcp──▶ mcp.json ──tools[]──┬─▶ "text_list.j
   `library_uuid` 缺失时，输出带工具名的警告并跳过该校验，不中止安装；
 - 对每个（去重后的）`(library, library_uuid)` 组合：
   - 必须存在 `<应用根>/libary/<library>.<ext>`，扩展名按平台：
-    Windows `.dll`、macOS `.dylib`、其它 `.so`；
+    Windows `.dll`、macOS `.dylib`、`arm` `.alib`（兼容 `.so`）、其它 `.so`；
   - 从 `<应用根>/libary/<library>/dytes.json` 读取 `uuid`，
     缺失时回退到 `dytes.lock`；
   - 实际 `uuid` 必须等于 `library_uuid`；

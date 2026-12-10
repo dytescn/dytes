@@ -16,7 +16,10 @@ pub struct SysUpdateResult {
     pub init_scripts: Vec<String>,
 }
 
-/// 获取当前操作系统对应的库文件扩展名
+/// 获取当前操作系统对应的库文件扩展名。
+///
+/// 桌面 Linux ARM64（`arm` 平台）统一使用 `.alib`；其余平台沿用系统惯例：
+/// Windows `.dll`、macOS `.dylib`、x86_64 Linux `.so`。
 fn get_lib_extension() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -26,7 +29,11 @@ fn get_lib_extension() -> &'static str {
     {
         "dylib"
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "alib"
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
     {
         "so"
     }
@@ -43,7 +50,7 @@ fn match_lib_filename(dest_filename: &str) -> String {
 
     if !matches!(
         file_ext.to_ascii_lowercase().as_str(),
-        "dll" | "so" | "dylib"
+        "dll" | "so" | "alib" | "dylib"
     ) {
         return dest_filename.to_string();
     }

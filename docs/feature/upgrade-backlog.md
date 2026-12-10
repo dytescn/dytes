@@ -60,7 +60,7 @@
 | UB-09 | 远程前缀映射重复 | `src/publish/dytes.rs::get_remote_prefix` 与 `src/utils/package.rs` 各有一份 | 统一到 `utils/package.rs`，发布与下载共用 | P2 | 待实现 |
 | UB-10 | `--force` 语义分散 | `publish` / `install` / `self-update` / `init` 各自解释 | 统一“覆盖/重装/重传”的语义与文档 | P2 | 待评估 |
 | UB-11 | 发布后回滚摘要 | 发布完成只输出成功，没有版本级回滚信息 | 输出版本、清单路径、可回滚的旧版本 | P2 | 待实现 |
-| UB-12 | 发布说明文档缺口 | `docs/release-*.md` 只到 0.2.4，当前 0.2.32 | 补 0.2.5–0.2.32 的发布说明，或改为仅保留近期版本 + issues 记录 | P1 | 待整理 |
+| UB-12 | 发布说明文档缺口 | `docs/release-*.md` 只到 0.2.4，当前 0.2.34 | 补 0.2.5–0.2.34 的发布说明，或改为仅保留近期版本 + issues 记录 | P1 | 待整理 |
 
 ## 4. 下载与更新
 
@@ -89,8 +89,8 @@
 | UB-28 | `vendor/windows-core` 补丁维护 | 升级 `windows-core` 需重新把 3 个导出指向 `ole32.dll` | 写入维护清单；升级依赖时执行 | P2 | 待整理 |
 | UB-29 | `lite/` 与主版本分叉同步 | 主 `src/` 46 文件 / 11365 行，Lite 41 文件 / 9342 行；手动同步 | 建立同步检查脚本或 CI diff 报告 | P1 | 待设计 |
 | UB-30 | Lite 与完整版默认目录覆盖 | 两者安装后都落为 `dytes.exe`，默认目录相同 | 文档提示；安装器检测并提示使用不同 `--dir` | P1 | 待实现 |
-| UB-31 | 32 位 / ARM64 未覆盖 | 只构建 x86_64 | 按用户需求评估；至少文档说明不支持 | P2 | 待评估 |
-| UB-32 | I-22 L-02 状态未同步 | 0.2.32 已修复 Lite 自更新覆盖完整版，但 `docs/issues.md` L-02 仍写“待修复” | 更新 I-22 状态与验证记录 | P2 | 待整理 |
+| UB-31 | 32 位 / ARM64 未覆盖 | Linux ARM64 已于 0.2.33 覆盖（`.arm` 产物、动态库 `.alib`，见 I-24）；macOS 为 universal2；Windows ARM64 未单独构建；32 位仍未提供 | 评估 32 位需求；至少在文档说明 32 位不受支持 | P2 | 部分完成 |
+| UB-32 | I-22 L-02 状态未同步 | 0.2.32 已修复 Lite 自更新覆盖完整版，`docs/issues.md` 的 L-02 与 W7-08 已同步 | — | P2 | 已完成 |
 | UB-33 | Lite 下载页/文档提示 | README 已写系统要求；下载页与安装脚本不在本仓库 | 统一最低系统、Lite 与完整版区别、旧系统失败原因 | P2 | 待整理 |
 | UB-34 | Lite 功能范围提示 | Lite 无 publish / check / test / GUI | 帮助、错误提示、文档统一说明 | P2 | 待实现 |
 
@@ -122,7 +122,7 @@
 | UB-51 | 主版本 GUI 构建依赖 | `build.rs` 无条件依赖 `slint-build`；无 GUI 构建也会拉入 | 拆 `dytes-gui` crate 或预生成 Slint 代码 | P2 | 待设计 |
 | UB-52 | 平台目录抽象分裂 | 主版本 `dirs`，Lite `platform_dirs` | 统一到一个轻量抽象，减少分叉 | P2 | 待设计 |
 | UB-53 | 存储层分裂 | 主版本 `aws-sdk-s3`，Lite 轻量只读 S3 | 抽存储接口 `get/head/put/list`，按构建选择实现 | P2 | 待设计 |
-| UB-54 | 版本号三处手工同步 | `Cargo.toml`、`lite/Cargo.toml`、`dytes.json` 均为 0.2.32 | 发布脚本统一读取/写入，CI 校验一致 | P1 | 待实现 |
+| UB-54 | 版本号多处手工同步 | `Cargo.toml`、`Cargo.lock`、`dytes.json`、`lite/Cargo.toml`、`lite/Cargo.lock` 均已为 0.2.34（仍靠手工） | 发布脚本统一读取/写入，CI 校验一致 | P1 | 待实现 |
 | UB-55 | 未声明 MSRV | 根 `Cargo.toml` 与 `lite/Cargo.toml` 均无 `rust-version` | 声明主版本 MSRV；Lite 标注工具链要求 | P2 | 待实现 |
 | UB-56 | 远程路径/包类型映射重复 | `publish/dytes.rs` 与 `utils/package.rs`、`utils/dytes.rs` 各有一份 | 收敛到 `utils/package.rs` + `PackageType` | P2 | 待实现 |
 | UB-57 | 配置键与默认值分散 | `utils/credentials.rs`、`utils/config.rs`、`s3.rs` 各维护一部分 | 集中配置模型与校验 | P2 | 待整理 |
@@ -158,10 +158,10 @@
 | 编号 | 事项 | 现状 / 证据 | 建议动作 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | UB-74 | 发布说明模板与 tag 流程 | 无 CHANGELOG；release 文档只到 0.2.4；tag 发布后没有固定检查清单 | 建立发布说明模板（版本、变更、最低客户端、系统要求、Lite 产物），并在 tag 流程中校验 | P1 | 待实现 |
-| UB-75 | issues.md 顶部摘要未同步 | 顶部“最近更新”停在 2026-11-28；0.2.32 自更新修复未记录 | 发布后同步顶部摘要与相关 issue 状态 | P2 | 待整理 |
-| UB-76 | `docs/action.md` 示例版本旧 | 示例仍用 `v0.2.28` | 更新到当前版本或改为占位符 | P2 | 待整理 |
+| UB-75 | issues.md 顶部摘要未同步 | 已同步到 2026-12-10（I-24、0.2.33 ARM64、I-22 L-02） | 后续发布仍按“发布后同步顶部摘要与相关 issue 状态”执行 | P2 | 已完成 |
+| UB-76 | `docs/action.md` 示例版本旧 | 示例已更新到 `v0.2.34`；后续发布需同步 | 发布时刷新示例版本，或改为占位符 | P2 | 已完成 |
 | UB-77 | README 文档索引不全 | README 未列 `requirements/`、`feature/`、`commands/` | 与 `docs/README.md` 对齐 | P2 | 待整理 |
-| UB-78 | 系统要求与 Lite 说明同步 | README 已写 Win10 / Lite；packaging 与下载页需一致 | 统一措辞与链接 | P1 | 待整理 |
+| UB-78 | 系统要求与 Lite 说明同步 | 仓库内已一致（README、packaging、lite/README 的 Win10 / Win7 / Lite 自更新说明已同步）；下载页与安装脚本不在本仓库 | 下载页发布时按仓库内措辞同步 | P1 | 部分完成 |
 | UB-79 | MCP 规范未实现项 | `docs/mcp.md` §8.4 列了 5 条；`docs/mcp-official.md` 有改造建议与待决定事项 | 排期或明确不做的理由 | P2 | 待评估 |
 | UB-80 | requirements / feature 分工维护 | 已建立 [feature/README.md](README.md) 说明分工 | 新功能先需求、再 feature 详细分析；索引同步 | P2 | 进行中 |
 | UB-81 | 文档链接 / 表格自动检查 | 当前靠人工检查 | 加轻量脚本进 CI：Markdown 链接、代码围栏、表格列数 | P2 | 待实现 |

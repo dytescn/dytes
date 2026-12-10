@@ -104,6 +104,59 @@ fn test_rejects_missing_init_script() {
 }
 
 #[test]
+fn test_init_resolves_exported_setup_file() {
+    let env = TestEnv::new();
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "chat_ui",
+            "version": "1.0.19",
+            "type": "web",
+            "exports": {
+                "./src/setup.json": "setup.json",
+                "./assets/chat_ui.js": "chat_ui.js"
+            },
+            "init": ["./setup.json"]
+        }),
+    );
+    env.write("src/setup.json", r#"{"name":"chat_ui"}"#);
+    env.write("assets/chat_ui.js", "console.log('chat_ui')");
+
+    let out = env.run(&["test", "--work-dir", "rehearsal", "--keep"]);
+    assert_code(&out, 0);
+    assert!(stdout(&out).contains("init 脚本可落盘: ./setup.json"));
+    assert_eq!(
+        std::fs::read_to_string(env.root().join(".dytes/rehearsal/web/chat_ui/setup.json"))
+            .unwrap(),
+        r#"{"name":"chat_ui"}"#
+    );
+}
+
+#[test]
+fn test_init_supports_package_local_script() {
+    let env = TestEnv::new();
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "chat_ui",
+            "version": "1.0.19",
+            "type": "web",
+            "exports": { "./dist/index.html": "index.html" },
+            "init": ["./setup.json"]
+        }),
+    );
+    env.write("dist/index.html", "<html></html>");
+    env.write("setup.json", r#"{"requests":[]}"#);
+
+    let out = env.run(&["test", "--work-dir", "rehearsal", "--keep"]);
+    assert_code(&out, 0);
+    assert!(env
+        .root()
+        .join(".dytes/rehearsal/web/chat_ui/setup.json")
+        .is_file());
+}
+
+#[test]
 fn test_manifest_only_passes_without_exports() {
     let env = TestEnv::new();
     env.write_json(

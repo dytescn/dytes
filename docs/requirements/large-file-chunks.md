@@ -100,7 +100,7 @@ CHUNK_SIZE           = 1 * 1024 * 1024  = 1_048_576 字节
 | 类别 | 扩展名 |
 | --- | --- |
 | 可执行 / 安装包 | `exe`、`bin`、`app`、`com`、`bat`、`cmd`、`sh`、`bash`、`zsh`、`ps1`、`msi`、`dmg`、`pkg`、`apk`、`ipa`、`deb`、`rpm`、`appimage` |
-| 库 / 目标文件 | `dll`、`so`、`dylib`、`lib`、`a`、`o`、`obj`、`node`、`wasm`、`sys`、`ko` |
+| 库 / 目标文件 | `dll`、`so`、`alib`、`dylib`、`lib`、`a`、`o`、`obj`、`node`、`wasm`、`sys`、`ko` |
 | 调试符号 | `pdb`、`ilk` |
 
 示例：

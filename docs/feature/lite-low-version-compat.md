@@ -506,7 +506,7 @@ certutil -hashfile dytes-windows-lite.exe SHA256
 | 编号 | 风险 | 说明 | 处理建议 |
 | --- | --- | --- | --- |
 | L-01 | Win7 实机未验证 | CI 只检查已知符号，无法覆盖全部运行时行为 | 按 §9.2 回归 |
-| L-02 | 旧版 Lite 自更新覆盖为完整版 | ≤0.2.31 存在；0.2.32 已修复 | 提示用户先手动升级到 0.2.32+；同步 I-22 状态 |
+| L-02 | 旧版 Lite 自更新覆盖为完整版 | ≤0.2.31 存在；0.2.32 已修复 | 0.2.31 及更早用户需先手动升级到 0.2.32+；I-22 已同步 |
 | L-03 | 自定义工具链供应链 | `Fenex/setup-rust-win7@v1` 非 GitHub 认证 | pin 到 release / commit SHA，评估信任 |
 | L-04 | `vendor/windows-core` 补丁 | 升级依赖时需重新指向 `ole32.dll` | 升级时按 `lite/README.md` 重打补丁 |
 | L-05 | `lite/` 与主版本分叉 | 主 `src/` 变更不会自动进入 Lite | 合并前对照 `git log main -- src` 手动同步 |
@@ -515,7 +515,7 @@ certutil -hashfile dytes-windows-lite.exe SHA256
 | L-08 | CRT 依赖未门禁 | CI 只检查 Win8/10-only 符号 | Win7 实测 `VCRUNTIME` / `api-ms-win-crt` |
 | L-09 | TLS / 证书 / 时钟 | 旧系统常见问题 | 下载页提示更新根证书、校时 |
 | L-10 | Win7 已 EOL | 无官方安全更新 | 明确支持边界，不承诺长期维护 |
-| L-11 | 32 位 / ARM64 未覆盖 | 只构建 x86_64 | 有需求再评估 |
+| L-11 | 32 位 / Windows ARM64 未覆盖 | Lite 只构建 x86_64 Windows；Linux ARM64 由完整版 `arm` 产物覆盖 | 有需求再评估 |
 | L-12 | 与完整版默认目录互相覆盖 | 两者安装后都落为 `dytes.exe`，默认目录相同 | 文档提示使用不同 `--dir`；必要时在安装器检测并提示 |
 
 ## 11. 验收标准
@@ -542,9 +542,9 @@ certutil -hashfile dytes-windows-lite.exe SHA256
 4. **供应链加固**：pin `Fenex/setup-rust-win7` 到 commit / release；
 5. **补丁维护流程**：把 `vendor/windows-core` 升级步骤写入维护清单；
 6. **分叉同步机制**：评估脚本 / CI 检查主 `src/` 与 `lite/src/` 的差异；
-7. **是否提供 32 位 / ARM64**：按用户需求评估；
+7. **是否提供 32 位 / Windows ARM64 Lite**：按用户需求评估；
 8. **下载页提示**：最低系统、Lite 与完整版区别、旧系统无法运行的原因；
-9. **同步 I-22**：把 L-02 标记为“0.2.32 已修复”，补充实机验证结果。
+9. **同步 I-22**：L-02 已标记为“0.2.32 已修复”，实机验证结果待补。
 
 ## 13. 附录：相关代码与配置
 

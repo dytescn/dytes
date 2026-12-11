@@ -17,10 +17,6 @@
 
 ## 开发
 
-| 文档 | 说明 |
-| --- | --- |
-| `release-*.md` | 历史发布说明 |
-
 代码与测试规范见 [../skills/code.md](../skills/code.md)、
 [../skills/testenv.md](../skills/testenv.md)。
 

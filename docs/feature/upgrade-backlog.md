@@ -60,7 +60,7 @@
 | UB-09 | 远程前缀映射重复 | `src/publish/dytes.rs::get_remote_prefix` 与 `src/utils/package.rs` 各有一份 | 统一到 `utils/package.rs`，发布与下载共用 | P2 | 待实现 |
 | UB-10 | `--force` 语义分散 | `publish` / `install` / `self-update` / `init` 各自解释 | 统一“覆盖/重装/重传”的语义与文档 | P2 | 待评估 |
 | UB-11 | 发布后回滚摘要 | 发布完成只输出成功，没有版本级回滚信息 | 输出版本、清单路径、可回滚的旧版本 | P2 | 待实现 |
-| UB-12 | 发布说明文档缺口 | `docs/release-*.md` 只到 0.2.4，当前 0.2.34 | 补 0.2.5–0.2.34 的发布说明，或改为仅保留近期版本 + issues 记录 | P1 | 待整理 |
+| UB-12 | 发布说明文档维护方式 | 不再维护 `docs/release-*.md`（已移除）；历史版本发布说明以 GitHub Releases 为准，变更与问题记录在 `docs/issues.md` | 无需再补 0.2.5–0.2.34 的本地发布说明 | P1 | 已完成 |
 
 ## 4. 下载与更新
 

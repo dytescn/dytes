@@ -23,6 +23,8 @@
   `SystemParametersInfoForDpi` **全部消失**；
 - `combase.dll` **已消失**（latest run：`combase=False`）；
 - 0.2.32 起 `self-update` / `update` 更新自身时固定下载 `dytes-lite.exe`，不再被完整版覆盖；
+- 0.2.34 已同步主版本的清单 `sha256` 条目、全量 SHA-256 校验与大文件分片下载
+  （`large/<sha256>/info`），并补齐 ARM64 `.alib` 处理；`cargo test --locked` 65 passed；
 - **仍待 Windows 7 SP1 实机验证**（用例见 `docs/issues.md` I-22 第 10 节）。
 
 达成方式：

@@ -2,7 +2,6 @@ use crate::utils::checksum::verify_download;
 use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
 use crate::update::executable;
-use crate::update::loader::download_file;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
 use crate::utils::version::{check_version, clean_declared as parse_version};
 use anyhow::{Context, Result};
@@ -16,15 +15,6 @@ fn is_html_file(filename: &str) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| e.to_lowercase());
     matches!(ext.as_deref(), Some("html") | Some("htm"))
-}
-
-/// 获取文件名（不含路径）
-fn get_filename_from_path(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string()
 }
 
 /// 读取远程 app/<name>/dytes.json（项目只有 dytes.json，没有 packages.json）
@@ -197,46 +187,41 @@ pub async fn update_app_info(
     println!("  应用目录: {}", app_dir);
 
     // 6. 下载导出的文件（失败即中止）
-    for dest_filename in exports.values() {
+    for entry in exports.values() {
+        let dest_filename = &entry.file;
         let is_html = is_html_file(dest_filename);
-        let target_dir = if is_html {
-            let web_dir = format!("{}/web", app_dir);
+        // 非 HTML 产物保留 exports 中的相对路径；HTML 统一放到 web/ 下。
+        let dest_path_root = if is_html {
+            let web_dir = Path::new(&app_dir).join("web");
             std::fs::create_dir_all(&web_dir).context("创建 web 目录失败")?;
             web_dir
         } else {
-            app_dir.clone()
+            Path::new(&app_dir).to_path_buf()
         };
+        let target = crate::utils::export_path::resolve(&dest_path_root, dest_filename);
+        std::fs::create_dir_all(&target.dir).context("创建目标目录失败")?;
+        let dest_dir = target.dir.to_str().context("目标目录不是有效 UTF-8")?;
 
-        let local_filename = get_filename_from_path(dest_filename);
-        let remote_filename = local_filename.clone();
+        let s3_path = format!("{}{}", base_path, dest_filename);
 
-        let s3_path = format!("{}{}", base_path, remote_filename);
-        let dest_path = format!("{}/{}", target_dir, local_filename);
+        println!("  下载: {} -> {}", s3_path, target.path.display());
 
-        println!("  下载: {} -> {}", s3_path, dest_path);
-
-        if !download_file(&s3_path, &target_dir).await {
-            anyhow::bail!("下载 {} 失败", remote_filename);
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_path,
+            dest_dir,
+            &target.name,
+            entry.sha256(),
+        )
+        .await
+        {
+            anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 
-        let downloaded_path = format!("{}/{}", target_dir, remote_filename);
-        if downloaded_path != dest_path && Path::new(&downloaded_path).exists() {
-            if Path::new(&dest_path).exists() {
-                std::fs::remove_file(&dest_path).context("删除旧目标文件失败")?;
-            }
-            std::fs::rename(&downloaded_path, &dest_path).context("重命名下载文件失败")?;
-            println!("  重命名: {} -> {}", remote_filename, local_filename);
-        }
-
-        verify_download(
-            Path::new(&dest_path),
-            dest_filename,
-            &remote_app_info.checksums,
-        )?;
+        verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
         if !is_html {
-            executable::install_command_alias(Path::new(&target_dir), &local_filename)?;
+            executable::install_command_alias(&target.dir, &target.name)?;
         }
-        println!("  下载完成: {}", local_filename);
+        println!("  下载完成: {}", dest_filename);
     }
 
     // 7. 写回远程配置，保留本地额外依赖（core / sys / web / model）。
@@ -250,8 +235,8 @@ pub async fn update_app_info(
 
     // 8. 构建 loader 数据
     let mut loader = Vec::new();
-    for (source, dest) in exports {
-        loader.push(vec![source.clone(), dest.clone()]);
+    for (source, entry) in exports {
+        loader.push(vec![source.clone(), entry.file.clone()]);
     }
 
     // 9. 写入锁文件

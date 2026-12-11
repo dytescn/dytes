@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::utils::dytes::DytesConfig;
+use crate::utils::dytes::{DytesConfig, ExportEntry};
 
 /// 平台名归一化：把常见别名统一为 `windows` / `linux` / `arm` / `macos`。
 pub fn normalize_platform(value: &str) -> String {
@@ -35,8 +35,8 @@ pub fn current_platform() -> String {
 /// 选择导出表；有 platform-exports 时必须命中当前平台。
 pub fn select_exports<'a>(
     config: &'a DytesConfig,
-    platform: &'a str,
-) -> Option<(&'a HashMap<String, String>, Option<&'a str>)> {
+    platform: &str,
+) -> Option<(&'a HashMap<String, ExportEntry>, Option<&'a str>)> {
     if config.platform_exports.is_empty() {
         Some((&config.exports, None))
     } else {
@@ -84,7 +84,7 @@ fn looks_like_executable(filename: &str) -> bool {
 /// 则至少要求一个文件以当前平台后缀结尾。`.html`、`.dll`、`.so`、`.alib`、`.json`
 /// 等资源文件不参与校验；纯资源包直接通过。
 pub fn validate_platform_exports(
-    exports: &HashMap<String, String>,
+    exports: &HashMap<String, ExportEntry>,
     platform: &str,
 ) -> std::result::Result<(), String> {
     let Some(suffix) = executable_suffix(platform) else {
@@ -92,7 +92,7 @@ pub fn validate_platform_exports(
     };
     let binaries: Vec<&str> = exports
         .values()
-        .map(String::as_str)
+        .map(|entry| entry.file.as_str())
         .filter(|name| looks_like_executable(name))
         .collect();
     if binaries.is_empty() {
@@ -138,10 +138,10 @@ mod tests {
         assert_eq!(normalize_platform("freebsd"), "freebsd");
     }
 
-    fn exports(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    fn exports(pairs: &[(&str, &str)]) -> HashMap<String, ExportEntry> {
         pairs
             .iter()
-            .map(|(source, dest)| (source.to_string(), dest.to_string()))
+            .map(|(source, dest)| (source.to_string(), ExportEntry::new(*dest)))
             .collect()
     }
 

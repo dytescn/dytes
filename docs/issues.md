@@ -1,7 +1,10 @@
 # dytes 已知问题
 
 > 记录实际使用中遇到的阻塞问题、复现方式与修复方向。
-> 最近更新：2026-12-10（发布 0.2.34：修复 I-25 GitHub #44 `dytes test` 的 init 解析、I-24 Linux ARM64 动态库统一 `.alib`；同步 I-22 L-02 为 0.2.32 已修复；0.2.33 已发布 ARM64 `.arm` 产物）。
+> 最近更新：2026-12-11（本地修复并验证 I-23 web 子目录安装、I-30 Content-Type、I-31 共用 checksums 键、I-32 sys 执行位、I-34 清单示例；补充 I-29 Action 常见错误；I-26/I-27/I-28/I-33 记录本地检查结论）。
+> 2026-12-11（Lite 已同步主版本 0.2.34：清单 `sha256`、全量校验、大文件分片下载与 ARM64 `.alib`，见 I-22 §8.1；同步 GitHub #38–#47：新增 I-26–I-34；#44 已关闭并记录在 I-25）。
+> 2026-12-11（同步 GitHub #38–#47：新增 I-26–I-34；#44 已关闭并记录在 I-25。0.2.34 已发布：`dytes test` init 解析、Linux ARM64 `.alib`）。
+> 2026-12-10（发布 0.2.34：修复 I-25 GitHub #44 `dytes test` 的 init 解析、I-24 Linux ARM64 动态库统一 `.alib`；同步 I-22 L-02 为 0.2.32 已修复；0.2.33 已发布 ARM64 `.arm` 产物）。
 > 2026-12-03（I-23：Web 包 exports 目标含子目录时安装/更新必然失败，仍为 open）。
 > 2026-11-28（#37 的 Win7 问题已由新的 **Windows Lite**（`lite/` 分叉 + `Fenex/setup-rust-win7` 工具链）推进到“导入表无 Win8/10-only 符号、无 combase”，0.2.31 已发布 `dytes-windows-lite.exe`（约 8.4 MB）；仍需 Windows 7 实机验证，测试用例见 I-22 第 10 节。打包与系统依赖见 [packaging.md](packaging.md)）
 
@@ -1254,7 +1257,9 @@ GitHub issue：<https://github.com/dytescn/dytes/issues/36>。已修复并随 0.
 **严重程度**：P1 —— 受影响的系统上任何命令（含 `dytes --version`）都无法启动
 **状态**：已定位；0.2.29 静态 CRT 后 Win7 仍失败（见 4.1）。**Lite 已实现**：
 `lite/` 独立项目 + `Fenex/setup-rust-win7` 工具链，已移除 Win8/10-only 符号与
-`combase.dll`（CI 导入表门禁通过），发布流程已切到 `lite/`；待 Windows 7 实机验证。
+`combase.dll`（CI 导入表门禁通过），发布流程已切到 `lite/`；2026-12-11 已同步
+主版本 0.2.34 的清单 / 校验 / 分片下载与 ARM64 `.alib` 修复（见 §8.1）；待
+Windows 7 实机验证。
 
 ### 1. 现象
 
@@ -1428,6 +1433,24 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 **不提供** `publish` / `check` / `test` / `--gui`；`update --discover` 的
 `list_keys` 在 Lite 中返回“不支持列举”，依赖 `packages.json` 索引。
 
+### 8.1 2026-12-11 同步主版本 0.2.34
+
+主版本 0.2.34 的清单、校验与下载改动已合并到 `lite/src/`，保持 Lite 的
+无 GUI / 固定 `dytes-lite.exe` 行为不变：
+
+| 改动 | Lite 中的位置 |
+| --- | --- |
+| 导出条目支持 `{ "file": ..., "sha256": ... }`，兼容旧字符串清单 | `utils/dytes.rs`、`utils/platform.rs` |
+| 摘要改为全量 SHA-256，`sampled = true` 的历史清单按旧规则校验 | `utils/checksum.rs` |
+| 大文件分片下载（探测 `large/<sha256>/info`、合并、完整校验） | 新增 `update/large_download.rs`、`utils/large.rs`、`utils/merge.rs` |
+| `update` / `update --discover` / `self-update` / `setup` 接入分片下载 | `update/update_*.rs`、`update/self_update.rs`、`setup/mod.rs` |
+| ARM64 动态库统一 `.alib` | `update/update_sys.rs`、`update/update_design.rs`、`utils/platform.rs` |
+
+Lite 特有约束保持不变：更新 `dytes` 自身固定使用 `dytes-lite.exe`，该产物不进入
+`large/` 分片索引；`self-update` 与 `setup` 下载 Lite 时按普通文件处理。
+
+验证：`cd lite && cargo test --locked` → 65 passed；`cargo check --locked` 通过。
+
 ### 9. 已知限制与风险
 
 | 编号 | 风险 | 说明 | 处理建议 |
@@ -1435,7 +1458,7 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 | L-01 | Win7 实机未验证 | CI 只检查了已知 6 类符号，无法覆盖全部 Win7 缺失 API | 按第 10 节在 Win7 SP1 实机回归 |
 | L-02 | **`self-update` 会把 Lite 替换成完整版** | ≤0.2.31 的 `self-update` 读取 `platform-exports` 的 `windows/dytes.exe`（完整版），替换后在 Win7 上会重新 `0xC0000139` | **0.2.32 已修复**（`e8f06a9`）：Lite 的 `self-update` 与 `update` 更新自身时固定使用 `dytes-lite.exe`；0.2.31 及更早用户需手动升级一次 |
 | L-03 | `vendor/windows-core` 补丁维护 | 升级 `windows-core` 需重新把 3 个导出指向 `ole32.dll` | 升级依赖时按 `lite/README.md` 重新打补丁 |
-| L-04 | `lite/` 与主版本分叉 | 主版本 `src/` 变更不会自动进入 Lite | 合并前对照 `git log main -- src` 手动同步 |
+| L-04 | `lite/` 与主版本分叉 | 主版本 `src/` 变更不会自动进入 Lite | 合并前对照 `git log main -- src` 手动同步；2026-12-11 已同步清单 `sha256`、全量校验、分片下载与 ARM64 `.alib`；建议后续加 CI 差异检查 |
 | L-05 | 第三方 action 供应链 | `Fenex/setup-rust-win7@v1` 非 GitHub 认证，下载自定义工具链 | 建议 pin 到 release/commit SHA，并评估信任 |
 | L-06 | 功能裁剪 | Lite 无 publish / check / test / GUI | 文档与命令帮助中明确说明 |
 | L-07 | `update --discover` 降级 | Lite 的 `list_keys` 未实现 ListObjectsV2 | 依赖 `packages.json`；索引缺失时提示不支持 |
@@ -1443,7 +1466,7 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 ### 10. 测试用例
 
 前置：Windows 7 SP1 x64；`dytes-windows-lite.exe` 来自 GitHub Release 或
-`core/dytes/0.2.31/windows/dytes-lite.exe`；先核对 `.sha256`
+`core/dytes/0.2.34/windows/dytes-lite.exe`；先核对 `.sha256`
 （`certutil -hashfile dytes-windows-lite.exe SHA256`）。
 
 #### 10.1 Windows 7（Lite）
@@ -1465,6 +1488,8 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 | W7-13 | `install --gui` / `publish` / `test` / `check` | 参数或子命令不存在，返回参数错误（退出码 2），不 panic |
 | W7-14 | 终端无参数执行、`stdout` 重定向执行 | 不进入安装模式；输出帮助/参数错误 |
 | W7-15 | 下载后核对 SHA-256 | 与 `.../dytes-lite.exe.sha256` 一致 |
+| W7-16 | 更新含 >30 MiB 导出文件的包 | 清单条目带 `sha256` 时探测 `large/<sha256>/info`，下载分片、合并并校验完整 SHA-256；中断后重跑能继续完成 |
+| W7-17 | 更新普通小文件包（无 `sha256` 或分片索引） | 回退为普通文件下载，校验 `checksums` 后正常安装 |
 
 #### 10.2 Windows 10 / 11（Lite 回归）
 
@@ -1498,7 +1523,7 @@ Lite 命令范围：`install` / `update` / `self-update` / `config` / `setup` / 
 **影响版本**：0.2.31（Ubuntu 26.04 / Linux）；0.2.32 源码仍未修复
 **影响包**：`funxdata/videoplayer` web 0.1.5（`webs/videoplayer`）
 **严重程度**：P1 —— 只要 exports 的目标路径带子目录，安装/更新 100% 失败，并会让整个 `dytes update` 以退出码 1 结束
-**状态**：open
+**状态**：已修复（2026-12-11，待发布后实机回归）—— 下载按目标文件的父目录落盘，新增 `utils/export_path::resolve` 统一路径解析
 
 ### 1. 现象
 
@@ -1579,6 +1604,21 @@ let dest_path = Path::new(output_dir).join(filename);   // <web_dir>/videojs.css
 4. 补充单测：exports 目标为 `assets/css/base.css` 时，落盘路径与校验路径一致；
 5. 其它调用点（sys/os/app/model/design）一并确认，或统一改为传完整目标路径。
 
+#### 4.1 实现与本地验证（2026-12-11）
+
+- 新增 `src/utils/export_path.rs::resolve(root, dest)`：返回完整路径、父目录与
+  文件名；保留 exports 中的子目录与 `.` 段。
+- `update_webs` / `update_app` / `update_sys` 改为：先按目标父目录
+  `create_dir_all`，再把父目录作为 `download_export` 的落盘目录，最后用完整
+  相对路径做 `verify_download`；下载与校验语义一致。
+- `update_app` 的 HTML 仍归入 `web/`，非 HTML 产物保留相对路径；
+  `update_sys` 保留旧布局的扩展名替换与重命名逻辑。
+- 新增 `tests/export_path.rs`（3 项）：嵌套路径、纯文件名、带 `./` 的相对路径；
+- 本地验证：`cargo test --locked`（含 3 个新用例）通过；
+  `cargo clippy --all-targets -- -D warnings` 通过；Lite 同步后
+  `cd lite && cargo test --locked` 65 passed。
+- 未在本机复现真实 S3 安装（无对应桶/凭据）；待发布后按 §5 在目标机回归。
+
 ### 5. 复现
 
 ```bash
@@ -1648,8 +1688,7 @@ x86_64 的 `.so` 处理。`docs/packaging.md`、`docs/requirements/large-file-ch
 
 配套文档已同步：`README.md`、`docs/packaging.md`、`docs/dytes.md`、
 `docs/commands/install.md`、`docs/commands/publish.md`、`docs/commands/test.md`、
-`docs/mcp.md`、`docs/mcp-official.md`、`docs/feature/large-file-chunks.md`、
-`docs/requirements/large-file-chunks.md`。
+`docs/mcp.md`、`docs/mcp-official.md`、`docs/requirements/large-file-chunks.md`。
 
 ### 4. 兼容性
 
@@ -1684,7 +1723,7 @@ x86_64 的 `.so` 处理。`docs/packaging.md`、`docs/requirements/large-file-ch
 **影响包**：`chat_ui` 1.0.19、`init` 1.0.25、`material` 1.0.8、`plugins` 1.0.13、
 `setting` 1.0.15、`workspace` 1.0.9（以及所有相同布局的 web 包）
 **严重程度**：P1 —— 发布前门禁 `dytes test` 对这类包 100% 失败，无法作为上线检查
-**状态**：已修复（0.2.34 发布）
+**状态**：已修复（0.2.34 发布；GitHub #44 已于 2026-12-11 关闭）
 
 ### 1. 现象
 
@@ -1763,3 +1802,395 @@ let source_path = dir.join(source_rel);   // <pkg>/./setup.json
 
 - GitHub #44 `test: web 包 init: ["./setup.json"] 被当作包内源文件，导致所有 web 包自检失败`；
 - `docs/commands/test.md`（安装演练）、`docs/commands/install.md`（web 安装布局）。
+
+---
+
+## I-26 GitHub #38：便携盘（exFAT）在 Windows 上执行 `dytes update` 的多重问题
+
+**发现日期**：2026-11-28（GitHub #38）
+**影响版本**：0.2.31（`dytes-windows-lite.exe`，Windows 7 SP1 x64）
+**环境**：exFAT 便携盘 `G:\`，包 piksel 1.1.41
+**严重程度**：P1 —— 同一块盘换平台后依赖"已是最新"，但目标平台产物从未下载
+**状态**：open
+
+### 1. 现象
+
+- 跨平台 `dytes.lock` 不区分平台：Linux 安装后 loader 全部指向 `.so`；在 Windows 执行 update 时只比较版本，判为"已是最新"，`.dll` 从未下载，`libary/` 里只有 `.so`；
+- 卷 dirty 时 update 返回 1，错误仅为 `os error 6851`（"卷有问题"），没有路径；即使某些包"跳过下载"仍报失败；
+- S3 上两个对象为 0 字节：`app/piksel/1.1.41/windows/piksel.exe`、`system/designsoft/1.0.2/designsoft.dll`；
+- 应用自身不在 lock 中（`锁文件中的版本: None`），每次 update 都按首次安装下载；
+- 路径显示混用 `G:\/piksel.exe`、`G:\/libary/designsoft.dll`。
+
+### 2. 影响
+
+便携盘的核心场景（Linux 装好拿到 Windows 用）直接失效：命令报"已是最新"，但启动 piksel 时缺 `.dll`。
+
+### 3. 建议
+
+1. `dytes.lock` 增加平台维度（每平台一份 lock，或条目带 `platform`），版本相同但平台不匹配时仍下载；
+2. 捕获 `ERROR_VOLUME_DIRTY`，提示 `chkdsk <盘> /f`，错误信息附带路径；
+3. 重新上传 0 字节对象；
+4. 明确应用自身版本来源（`dytes.json` vs lock），输出说明；
+5. 统一路径分隔符。
+
+### 4. 关联
+
+- I-20（exFAT symlink EPERM）、I-22（Windows 7 Lite）、GitHub #37。
+
+### 5. 本地检查结论（2026-12-11）
+
+- 本地无法复现 exFAT 便携盘场景（需要真实移动盘与 Windows 7 环境）；未做代码修改。
+- 已确认现有代码具备：失败依赖汇总并返回非 0、S3 下载错误包含对象名、
+  下载重试与 `.part` 续传；但**跨平台 lock 仍只按版本比较**，这是本 issue 的
+  核心，需要修改 `dytes.lock` 结构（平台维度）后单独发布。
+- `os error 6851`（`ERROR_VOLUME_DIRTY`）的友好提示、路径分隔符统一、
+  0 字节对象重传仍需后续处理；保持 open。
+
+---
+
+## I-27 GitHub #39：Linux ARM64 安装后无法执行（install.sh 下载 x86_64 产物）
+
+**发现日期**：2026-12-05（GitHub #39）
+**影响版本**：0.2.32 及更早的安装脚本；设备 RK3588 / Ubuntu 22.04.5 aarch64
+**严重程度**：P1 —— 一键安装成功后产物 `Exec format error`
+**状态**：产物侧 0.2.33 已提供 `arm/dytes.arm`；`install.sh` 未修复（见 I-28）
+
+### 1. 现象
+
+`curl -fsSL https://www.dytes.cn/install.sh | sh` 下载并校验成功，但 `dytes --version` 报
+`cannot execute binary file: Exec format error`；`file` 显示 x86-64。
+`latest/linux-aarch64/...` 等路径均为 404，GitHub Release 也只有 x86_64 资产。
+
+### 2. 原因
+
+1. `install.sh` 只按 `uname -s` 选平台，未检查 `uname -m`；
+2. 当时发布 workflow 只在 x86_64 构建 Linux；
+3. 清单只有 `linux`，没有架构维度。
+
+### 3. 现状与建议
+
+- 0.2.33 起已发布 `core/dytes/latest/arm/dytes.arm`（Linux ARM64），产物问题已解决；
+- 仍需修 `install.sh` 的架构检测（见 I-28），否则一键安装仍会取 x86_64 产物；
+- README 已注明 Linux ARM64 产物后缀 `.arm`。
+
+### 4. 关联
+
+- I-28（GitHub #40）、I-24（ARM64 `.alib`）、UB-31。
+
+### 5. 本地检查结论（2026-12-11）
+
+- 产物侧已确认：发布清单提供 `arm/dytes.arm`，与 `platform-exports.arm` 一致；
+- `install.sh` 不在本仓库，本地无法修改或端到端验证一键安装脚本；
+- 保持 open，待官网 / 下载页仓库按 I-28 修补丁后回归。
+
+---
+
+## I-28 GitHub #40：install.sh 增加 ARM64（aarch64）检测
+
+**发现日期**：2026-12-05（GitHub #40）
+**影响版本**：官网 `install.sh`
+**严重程度**：P1 —— 与 I-27 同源，aarch64 一键安装仍失败
+**状态**：open（`install.sh` 不在本仓库，需在下载页 / 官网仓库修复）
+
+### 1. 建议补丁
+
+```diff
+-case "$(uname -s)" in
+-  Darwin) os="macos"; file="dytes.app" ;;
+-  Linux) os="linux"; file="dytes.bin" ;;
++case "$(uname -s)-$(uname -m)" in
++  Darwin-arm64|Darwin-x86_64) os="macos"; file="dytes.app" ;;
++  Linux-aarch64|Linux-arm64) os="arm"; file="dytes.arm" ;;
++  Linux-x86_64) os="linux"; file="dytes.bin" ;;
+   *)
+-    echo "dytes: unsupported operating system: $(uname -s)" >&2
++    echo "dytes: unsupported platform: $(uname -s) $(uname -m)" >&2
+     exit 1
+```
+
+### 2. 命名约定
+
+统一使用 `arm`（与 `platform-exports.arm`、`core/dytes/latest/arm/dytes.arm` 一致），
+`install.sh` 把 `aarch64|arm64` 映射到 `arm`；README 与发布路径保持三处一致。
+
+### 3. 配套
+
+- 不支持的架构报错时输出 `uname -m`；
+- README 写明 Linux ARM64 使用 `arm/dytes.arm`；
+- 发布 workflow 上传 `latest/arm/dytes.arm` 与 `.sha256`（已存在）。
+
+### 4. 关联
+
+- I-27（GitHub #39）、I-24、`docs/packaging.md`。
+
+### 5. 本地检查结论（2026-12-11）
+
+- 本仓库只有发布产物与清单，`install.sh` 由官网 / 下载页维护，无法在此修复；
+- 已核对命名约定：`aarch64|arm64` → `arm`，文件 `dytes.arm`，与发布路径一致；
+- 保持 open，补丁内容见 §1，待外部仓库应用后回归。
+
+---
+
+## I-29 GitHub #41：docs(action) GitHub Action 使用提醒与常见错误清单
+
+**发现日期**：2026-12-06（GitHub #41）
+**影响版本**：文档
+**严重程度**：P2 —— 接入容易踩坑，非运行时代码问题
+**状态**：已补充（2026-12-11，文档）—— `docs/action.md` 新增常见错误对照表
+
+### 1. 建议补充到 `docs/action.md`
+
+1. 必须用版本 tag 引用（`@vX.Y.Z`），`@main` 需显式传 `version`；
+2. `dir` 相对 `GITHUB_WORKSPACE`，清单与导出源文件都相对于它解析；
+3. publish 前必须先构建，`exports` 源文件缺失会让 `check` / `publish --dry-run` 返回 3；
+4. `dytes.json.version` 决定远端目录，需与 git tag 一致；
+5. 一个平台一个 job；
+6. 官方产物内置 S3 凭证，自定义桶用环境变量覆盖；
+7. 文本产物注意 CRLF 导致的 checksum 不一致；
+8. 重复发布同版本用 `--force` 或先升版本。
+
+### 2. 常见报错对照
+
+issue 中列了版本推断失败、`exports` 缺失、平台未配置、导出文件不存在、
+索引更新失败、checksum 不一致等 7 类，可整理成表格放入文档。
+
+### 2.1 已补充（2026-12-11）
+
+`docs/action.md` 新增「2.1 常见错误对照」表，覆盖：版本推断失败、`exports`
+缺失、平台未配置、产物后缀不匹配、索引更新失败、checksum 不一致、`dir`
+解析错误；并补充“发布前先跑 check / 一个 job 一个平台”等建议。文档改动，
+无代码测试。
+
+### 3. 关联
+
+- `docs/action.md`、`action.yml`。
+
+---
+
+## I-30 GitHub #42：`dytes publish` 未设置 Content-Type，Web 包 CSS/字体以 `application/octet-stream` 返回
+
+**发现日期**：2026-12-09（GitHub #42）
+**影响版本**：0.2.33（dytescn/icons 0.1.1 / 0.1.2 实测）
+**严重程度**：P1 —— 所有 web 包的 css / 字体 / html 产物被浏览器拒绝
+**状态**：已修复（2026-12-11，待发布后重发 icons 验证）—— 上传时按扩展名设置 `Content-Type`
+
+### 1. 现象
+
+`webs/icons/0.1.2/ic.css`、`ic.woff2`、`ic.json`、`ic.html` 均返回
+`application/octet-stream`；浏览器不把 `ic.css` 当样式表，图标全部空白。
+0.1.0 由早期脚本上传，MIME 正常，说明是 `dytes publish` 引入。
+
+### 2. 定位
+
+`src/publish/loader.rs`：
+
+- `upload_path_to_s3()` 的 `put_object()` 只设置 `acl` 与 `cache_control`，没有 `content_type`；
+- `upload_multipart()` 的 `create_multipart_upload()` 同样缺失；
+- `upload_bytes()` 复用上述路径，清单 JSON 也一起受影响。
+
+### 3. 建议
+
+1. 新增按扩展名推导 MIME 的函数，供两条上传路径共用：`.css` `text/css; charset=utf-8`、
+   `.json` `application/json; charset=utf-8`、`.html` `text/html; charset=utf-8`、
+   `.js` `text/javascript; charset=utf-8`、`.svg` `image/svg+xml`、`.woff2` `font/woff2`、
+   `.woff` `font/woff`、`.ttf` `font/ttf`、`.eot` `application/vnd.ms-fontobject`、
+   `.ico` `image/x-icon`、`.png` `image/png`；
+2. 未识别扩展名回退 `application/octet-stream`，不覆盖调用方显式值；
+3. 补 MIME 映射单元测试。
+
+### 4. 验收
+
+修复后重发 icons，`ic.css` 返回 `text/css; charset=utf-8`、`ic.woff2` 返回 `font/woff2`。
+
+### 5. 实现与本地验证（2026-12-11）
+
+- 新增 `src/utils/mime.rs::content_type_for(object_name)`：覆盖 css / json / html /
+  js / svg / woff2 / woff / ttf / otf / eot / ico / png 等；未识别返回 `None`，
+  保持 S3 默认值。
+- `src/publish/loader.rs` 的 `put_object`（含分片失败回退、`upload_bytes`）与
+  `create_multipart_upload` 都按对象名设置 `content_type`。
+- 新增 `tests/mime.rs`（3 项）：Web / 字体映射、扩展名大小写、未知扩展名回退；
+- 本地验证：`cargo test --locked`、`cargo clippy --all-targets -- -D warnings` 通过。
+- 未连接真实桶上传；待发布后按 §4 重发 `icons` 并检查 `ic.css` / `ic.woff2`
+  的响应头。
+
+### 6. 关联
+
+- `funxdata/icons@0.1.2`；`src/publish/loader.rs`。
+
+---
+
+## I-31 GitHub #43：无 `platform-exports` 的共用对象仍按平台写 checksums
+
+**发现日期**：2026-12-10（GitHub #43）
+**影响版本**：0.2.33
+**严重程度**：P1 —— 跨平台更新读到陈旧 checksum 或完全跳过校验
+**状态**：已修复（2026-12-11，待发布后跨平台回归）—— 共用 `exports` 不再写平台前缀，并清理历史前缀键
+
+### 1. 现象
+
+没有 `platform-exports` 的 web 包，`exports` 共用同一对象路径
+`webs/<name>/<version>/<file>`，但 `publish` 仍把 checksums 写成 `<platform>/<file>`：
+
+```rust
+// src/publish/dytes.rs:396
+checksums.insert(format!("{}/{}", platform, remote_name_clean), checksum);
+```
+
+合并已有清单只补新 key（`src/publish/dytes.rs:420-448`），不刷新旧平台 key。
+Linux 发布后清单保留 `windows/<file>`，Windows 端命中旧值；Windows 发布后
+Linux 端既无 `linux/<file>` 也无无前缀 key，校验被跳过。
+
+### 2. 建议
+
+1. 无 `platform-exports` 的包，checksums 直接使用 `remote_name_clean`（不带平台前缀）；
+2. 合并时忽略 / 清理这类包的历史平台前缀 key，或归一化后按当前对象重算；
+3. 发布后自检：checksum 的 size 必须等于对象实际大小，不一致拒绝发布；
+4. 补跨平台发布测试（Linux 发布后 Windows 清单可用，反之亦然）。
+
+### 3. 关联
+
+- `dytescn/ui#4`（清单已临时改为无前缀 checksums，等待上游修复后重发验证）。
+
+### 4. 实现与本地验证（2026-12-11）
+
+- 新增 `publish::dytes::checksum_key(platform, platform_tag, file)`：有
+  `platform-exports` 时保持 `<platform>/<file>`；共用 `exports` 时改为 `<file>`。
+- 新增 `publish::dytes::prune_platform_prefixed`：共用导出发布时，从合并结果中
+  删除与本次文件同名的历史 `<platform>/<file>` 键，避免旧清单被补回。
+- 新增 `tests/publish_checksum.rs`（3 项）：平台前缀保留、共用键无前缀、
+  清理旧平台键且不影响其它文件。
+- 本地验证：`cargo test --locked`、`cargo clippy --all-targets -- -D warnings` 通过。
+- 未连接真实桶重发；发布后自检“checksum size == 对象实际大小”尚未实现，
+  仍依赖 §2 建议 3。
+
+---
+
+## I-32 GitHub #45：sys 包 sidecar `ffmpeg` / `ffprobe` 安装后缺少执行位
+
+**发现日期**：2026-12-10（GitHub #45）
+**影响版本**：dytes 0.2.x（Ubuntu 24.04）
+**影响包**：`ffmpeg_sidecar` 6.1.2（type `sys`），应用 `yumen98_screen` 0.1.0
+**严重程度**：P1 —— 低端设备转码必然失败
+**状态**：已修复（2026-12-11，Unix 生效；待 Linux 实机回归）—— `sys` 包下载后按文件类型恢复 0755
+
+### 1. 现象
+
+loader 声明的 `libary/ffmpeg`、`libary/ffprobe` 落盘为 `-rw-rw-r--`，执行报
+"权限不够"；同目录 `screen.bin`、`cyctron.bin` 为 `-rwxr-xr-x`。低端设备
+（`hardwareConcurrency <= 4 && deviceMemory <= 4`）走转码分支时依赖这两个 sidecar。
+
+### 2. 原因
+
+`update_os` 对 core 产物会调用 `ensure_executable_if_binary`，而 `update_sys`
+的 `sys` 包下载 / 重命名链路没有对应处理。
+
+### 3. 建议
+
+1. 安装 `sys` 包时，对 loader 声明的可执行文件恢复 `0755`（至少 ffmpeg / ffprobe 这类二进制）；
+2. 或允许在 `dytes.lock` 中声明 loader 条目的目标权限；
+3. 安装后做一次可执行性自检，失败时给出明确提示。
+
+### 4. 临时绕过
+
+应用启动脚本中补 `chmod +x "$APP_DIR/libary/ffmpeg" "$APP_DIR/libary/ffprobe"`。
+
+### 5. 实现与本地验证（2026-12-11）
+
+- `ensure_executable_if_binary` 从 `update_os` 上移到
+  `src/update/executable.rs`，供各更新链路共用；文本 / 库文件
+  （`json`、`md`、`dll`、`so`、`alib`、`dylib` 等）跳过。
+- `update_sys` 在下载、重命名与校验完成后调用该函数，`ffmpeg` / `ffprobe`
+  这类无扩展名 sidecar 会恢复 `0755`；Windows 下为空操作。
+- 本地验证：`cargo test --locked`、`cargo clippy --all-targets -- -D warnings`
+  通过；Windows 本机只能验证编译与非 Unix 空操作，权限位需在 Linux
+  实机按 §1 复测。
+
+### 6. 关联
+
+- `yumen98_screen` 0.1.0；`src/update/update_sys.rs`、`src/update/executable.rs`。
+
+---
+
+## I-33 GitHub #46：`videoplay_plugin` 0.1.8 因大小校验失败被静默跳过
+
+**发现日期**：2026-12-10（GitHub #46；目标机 Ubuntu 24.04，dytes 0.2.34）
+**影响包**：`videoplay_plugin` 0.1.8（`sys`），应用 `yumen98_screen` 0.1.0
+**严重程度**：P1 —— 插件缺失，运行期 404 `Plugin Not Found`
+**状态**：open
+
+### 1. 现象
+
+`dependencies-sys` 声明该包，但 `dytes.lock` 与 `libary/` 都没有它；手工安装报：
+
+```text
+安装失败: 校验失败，已删除文件: .../libary/videoplay_plugin.so:
+  文件大小不匹配: ...（期望 808144，实际 809472）
+```
+
+`--force` 不跳过该校验。`dytes update` 安装应用时没有提示该依赖失败，
+lock 照常生成。页面调用 `POST /videoplay_plugin` 收到
+`{"error":404,"message":"Plugin Not Found"}`。
+
+### 2. 待确认
+
+- S3 对象 `system/videoplay_plugin/0.1.8/linux/videoplay_plugin.so` 与清单记录大小
+  不一致（清单 808144 / 实际 809472），至少一侧有误；
+- update 汇总应明确报告该类依赖失败，而不是继续生成缺少该包的 lock；
+- `--force` 语义需说明是否包含跳过大小校验。
+
+### 3. 关联
+
+- I-23（另一个 web 包安装失败）、`yumen98_screen` 0.1.0。
+
+### 4. 本地检查结论（2026-12-11）
+
+- 代码侧：完整更新已把单个依赖的失败收集到 `failures`，最后返回
+  “以下更新失败”并以非 0 退出；失败项不写入锁文件，成功项照常记录。
+  本地无法复现“静默跳过”，怀疑现场使用的是 0.2.34 之前的版本。
+- 数据侧：期望 808144 / 实际 809472 说明清单与 S3 对象至少一侧有误；这需要
+  重新上传对象或修正清单，代码不做自动修复。
+- `--force` 尚未接线，不会跳过 SHA-256 / 大小校验；已在
+  `docs/commands/update.md` 参数表与测试点中写明。
+- 保持 open，待重新发布 `videoplay_plugin` 后按 §1 验证。
+
+---
+
+## I-34 GitHub #47：`docs/dytes.md` 的 `platform-exports` 示例与实际安装规则不一致
+
+**发现日期**：2026-12-11（GitHub #47）
+**影响版本**：文档（dytes 0.2.33 实测）
+**严重程度**：P2 —— 按示例写清单会被装到错误层级
+**状态**：已修复（2026-12-11，文档）—— 示例改为纯文件名，并补充 value 与安装目录规则
+
+### 1. 现象
+
+`docs/dytes.md` 示例：
+
+```json
+"platform-exports": { "windows": { "./target/release/info_lib.dll": "libary/info_lib.dll" } }
+```
+
+实际安装时 value 被当作文件名，目录由包类型决定（`sys` → `libary/`，
+`core` → 应用根）；按示例会装到 `libary/libary/info_lib.dll`。实际包使用
+`"sysinfo.dll"` 这类纯文件名。
+
+### 2. 期望
+
+- 修正示例为 `"info_lib.dll"`，并说明“value 是安装文件名，目录由包类型决定”；
+- 或支持 value 中的子目录，并同步安装逻辑；
+- 可选：`dytes check` 对 value 含目录给出 WARN。
+
+### 3. 关联
+
+- `docs/dytes.md`、`docs/commands/install.md`。
+
+### 4. 修复与本地验证（2026-12-11）
+
+- `docs/dytes.md` §3.2 的示例已改为纯文件名 `"file": "info_lib.dll"`，并补充：
+  value 是**安装文件名（可含子目录）**，目录由包类型决定（`sys` → `libary/`、
+  `core` → 应用根、`web` → `web/<name>/`），同时给出 `libary/libary/...` 的
+  错误写法对照。
+- `dytes check` 对 value 含目录的 WARN 未实现（可选建议），当前靠文档约束。
+- 本地验证：文档改动，随本次全量 `cargo test --locked` /
+  `cargo clippy --all-targets -- -D warnings` 一并验证。

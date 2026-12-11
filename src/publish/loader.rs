@@ -72,6 +72,9 @@ fn upload_path_to_s3(file_path: &str, bucket_name: &str, object_name: &str) -> b
             .key(object_name)
             .body(body)
             .acl(aws_sdk_s3::types::ObjectCannedAcl::PublicRead);
+        if let Some(content_type) = crate::utils::mime::content_type_for(object_name) {
+            request = request.content_type(content_type);
+        }
         // 清单类对象使用短缓存，避免发布后 CDN 继续返回旧版本。
         if object_name.ends_with(".json") || object_name.ends_with(".js") {
             request = request.cache_control("no-cache, max-age=60");
@@ -292,11 +295,15 @@ async fn upload_multipart(
 ) -> Result<(), String> {
     use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 
-    let created = client
+    let mut created_request = client
         .create_multipart_upload()
         .bucket(bucket)
         .key(key)
-        .acl(aws_sdk_s3::types::ObjectCannedAcl::PublicRead)
+        .acl(aws_sdk_s3::types::ObjectCannedAcl::PublicRead);
+    if let Some(content_type) = crate::utils::mime::content_type_for(key) {
+        created_request = created_request.content_type(content_type);
+    }
+    let created = created_request
         .send()
         .await
         .map_err(|e| format!("create_multipart_upload: {}", e))?;

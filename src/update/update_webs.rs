@@ -90,21 +90,31 @@ pub async fn update_webs_info(
     fs::create_dir_all(&web_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for dest_filename in exports.values() {
+    for entry in exports.values() {
+        let dest_filename = &entry.file;
         let s3_path = format!("{}{}", base_path, dest_filename);
-        let dest_path = format!("{}/{}", web_dir, dest_filename);
+        // exports 的 value 可含子目录，下载目录必须取目标文件的父目录（I-23）。
+        let target = crate::utils::export_path::resolve(Path::new(&web_dir), dest_filename);
+        fs::create_dir_all(&target.dir)?;
+        let dest_dir = target
+            .dir
+            .to_str()
+            .context("Web 目录不是有效 UTF-8")?;
 
-        println!("  下载: {} -> {}", s3_path, dest_path);
+        println!("  下载: {} -> {}", s3_path, target.path.display());
 
-        if !download_file(&s3_path, &web_dir).await {
-            anyhow::bail!("下载 Web 资源 {} 失败", dest_filename);
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_path,
+            dest_dir,
+            &target.name,
+            entry.sha256(),
+        )
+        .await
+        {
+            anyhow::bail!("下载 Web 资源 {} 失败: {error:#}", dest_filename);
         }
 
-        verify_download(
-            Path::new(&dest_path),
-            dest_filename,
-            &remote_app_info.checksums,
-        )?;
+        verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
         println!("  下载完成: {}", dest_filename);
     }
 
@@ -132,8 +142,8 @@ pub async fn update_webs_info(
 
     // 5. 构建 loader 数据
     let mut loader = Vec::new();
-    for (source, dest) in exports {
-        loader.push(vec![source.clone(), dest.clone()]);
+    for (source, entry) in exports {
+        loader.push(vec![source.clone(), entry.file.clone()]);
     }
 
     // 6. 写入锁文件

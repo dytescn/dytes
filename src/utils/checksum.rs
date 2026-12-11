@@ -1,7 +1,8 @@
-//! 文件校验：SHA-256 全量摘要，大文件取首尾片段。
+//! 文件校验：SHA-256 全量摘要。
 //!
-//! 上传时生成 `FileChecksum` 写入远端 `dytes.json`；下载后按同一规则重算。
-//! 大文件不读取全部内容，避免发布 / 更新时占用过多内存和时间。
+//! 生成摘要时始终读取完整文件，不再按文件大小抽样；`sampled` /
+//! `sample_bytes` 字段保留用于兼容历史清单，校验 `sampled = true` 的旧条目时
+//! 仍按旧的“大小 + 首尾片段”规则重算。
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -10,10 +11,10 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// 小于等于该大小时计算完整文件；超过时只计算首尾片段。
+/// 历史抽样摘要的阈值（仅用于兼容旧清单，不再用于生成新摘要）。
 pub const FULL_HASH_LIMIT: u64 = 8 * 1024 * 1024;
 
-/// 大文件首尾各取多少字节参与摘要。
+/// 历史抽样摘要首尾各取的字节数（仅用于校验 `sampled = true` 的旧清单）。
 pub const SAMPLE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 单个文件的摘要信息，序列化到远端 `dytes.json` 的 `checksums`。
@@ -27,42 +28,23 @@ pub struct FileChecksum {
     pub sample_bytes: u64,
 }
 
-/// 计算文件摘要。大文件摘要输入为：文件大小（u64 LE）+ 首 4 MiB + 尾 4 MiB。
+/// 计算文件摘要：始终读取完整文件，生成全量 SHA-256。
 pub fn digest_file(path: &Path) -> Result<FileChecksum> {
     let size = fs::metadata(path)
         .with_context(|| format!("读取文件大小失败: {}", path.display()))?
         .len();
     let mut file = File::open(path).with_context(|| format!("打开文件失败: {}", path.display()))?;
 
-    let sampled = size > FULL_HASH_LIMIT;
-    let sample_bytes = if sampled { SAMPLE_CHUNK_BYTES } else { 0 };
     let mut hasher = Sha256::new();
-
-    if sampled {
-        hasher.update(size.to_le_bytes());
-        let chunk = SAMPLE_CHUNK_BYTES as usize;
-        let mut head = vec![0u8; chunk];
-        file.read_exact(&mut head)
-            .with_context(|| format!("读取文件头部失败: {}", path.display()))?;
-        hasher.update(&head);
-
-        file.seek(SeekFrom::Start(size - SAMPLE_CHUNK_BYTES))
-            .with_context(|| format!("定位文件尾部失败: {}", path.display()))?;
-        let mut tail = vec![0u8; chunk];
-        file.read_exact(&mut tail)
-            .with_context(|| format!("读取文件尾部失败: {}", path.display()))?;
-        hasher.update(&tail);
-    } else {
-        let mut buffer = vec![0u8; 64 * 1024];
-        loop {
-            let read = file
-                .read(&mut buffer)
-                .with_context(|| format!("读取文件失败: {}", path.display()))?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("读取文件失败: {}", path.display()))?;
+        if read == 0 {
+            break;
         }
+        hasher.update(&buffer[..read]);
     }
 
     Ok(FileChecksum {
@@ -72,38 +54,73 @@ pub fn digest_file(path: &Path) -> Result<FileChecksum> {
             .map(|byte| format!("{byte:02x}"))
             .collect(),
         size,
-        sampled,
-        sample_bytes,
+        sampled: false,
+        sample_bytes: 0,
     })
 }
 
-/// 校验本地文件；大小不一致直接失败，摘要按 `digest_file` 的同一规则计算。
+/// 历史清单的抽样摘要：文件大小（u64 LE）+ 首 4 MiB + 尾 4 MiB。
+///
+/// 仅用于校验 `sampled = true` 的旧清单；新摘要一律使用全量 SHA-256。
+fn digest_sampled_legacy(path: &Path, size: u64) -> Result<String> {
+    if size < SAMPLE_CHUNK_BYTES * 2 {
+        bail!(
+            "抽样摘要要求文件至少 {} 字节: {}",
+            SAMPLE_CHUNK_BYTES * 2,
+            path.display()
+        );
+    }
+    let mut file = File::open(path).with_context(|| format!("打开文件失败: {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(size.to_le_bytes());
+
+    let chunk = SAMPLE_CHUNK_BYTES as usize;
+    let mut head = vec![0u8; chunk];
+    file.read_exact(&mut head)
+        .with_context(|| format!("读取文件头部失败: {}", path.display()))?;
+    hasher.update(&head);
+
+    file.seek(SeekFrom::Start(size - SAMPLE_CHUNK_BYTES))
+        .with_context(|| format!("定位文件尾部失败: {}", path.display()))?;
+    let mut tail = vec![0u8; chunk];
+    file.read_exact(&mut tail)
+        .with_context(|| format!("读取文件尾部失败: {}", path.display()))?;
+    hasher.update(&tail);
+
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// 校验本地文件。
+///
+/// 大小必须一致；`expected.sampled = true` 的历史条目按抽样规则重算，
+/// 其余条目按全量 SHA-256 校验。
 pub fn verify_file(path: &Path, expected: &FileChecksum) -> Result<()> {
-    let actual = digest_file(path)?;
-    if actual.size != expected.size {
+    let actual_size = fs::metadata(path)
+        .with_context(|| format!("读取文件大小失败: {}", path.display()))?
+        .len();
+    if actual_size != expected.size {
         bail!(
             "文件大小不匹配: {}（期望 {}，实际 {}）",
             path.display(),
             expected.size,
-            actual.size
+            actual_size
         );
     }
-    if actual.sampled != expected.sampled || actual.sample_bytes != expected.sample_bytes {
-        bail!(
-            "校验模式不匹配: {}（期望 sampled={} sample_bytes={}，实际 sampled={} sample_bytes={}）",
-            path.display(),
-            expected.sampled,
-            expected.sample_bytes,
-            actual.sampled,
-            actual.sample_bytes
-        );
-    }
-    if actual.sha256 != expected.sha256 {
+    let actual_sha = if expected.sampled {
+        digest_sampled_legacy(path, actual_size)?
+    } else {
+        digest_file(path)?.sha256
+    };
+    if actual_sha != expected.sha256 {
         bail!(
             "SHA-256 不匹配: {}（期望 {}，实际 {}）",
             path.display(),
             expected.sha256,
-            actual.sha256
+            actual_sha
         );
     }
     Ok(())
@@ -159,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn samples_large_file_head_and_tail() {
+    fn hashes_whole_large_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("large.bin");
         let size = FULL_HASH_LIMIT + SAMPLE_CHUNK_BYTES;
@@ -175,14 +192,55 @@ mod tests {
         drop(file);
 
         let checksum = digest_file(&path).unwrap();
-        assert!(checksum.sampled);
+        assert!(!checksum.sampled);
+        assert_eq!(checksum.sample_bytes, 0);
         assert_eq!(checksum.size, size);
         verify_file(&path, &checksum).unwrap();
 
+        // 只改中间一个字节：全量摘要必须变化（旧的首尾抽样不会发现）。
         let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.seek(SeekFrom::Start(size - 1)).unwrap();
+        file.seek(SeekFrom::Start(size / 2)).unwrap();
         file.write_all(b"X").unwrap();
         drop(file);
         assert!(verify_file(&path, &checksum).is_err());
+    }
+
+    #[test]
+    fn legacy_sampled_checksum_still_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.bin");
+        let size = FULL_HASH_LIMIT + SAMPLE_CHUNK_BYTES;
+        let mut file = File::create(&path).unwrap();
+        file.set_len(size).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(&vec![b'A'; SAMPLE_CHUNK_BYTES as usize])
+            .unwrap();
+        file.seek(SeekFrom::Start(size - SAMPLE_CHUNK_BYTES))
+            .unwrap();
+        file.write_all(&vec![b'Z'; SAMPLE_CHUNK_BYTES as usize])
+            .unwrap();
+        drop(file);
+
+        let legacy = FileChecksum {
+            sha256: digest_sampled_legacy(&path, size).unwrap(),
+            size,
+            sampled: true,
+            sample_bytes: SAMPLE_CHUNK_BYTES,
+        };
+        verify_file(&path, &legacy).unwrap();
+
+        // 旧抽样不覆盖中间：中间变化仍通过。
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start(size / 2)).unwrap();
+        file.write_all(b"X").unwrap();
+        drop(file);
+        verify_file(&path, &legacy).unwrap();
+
+        // 尾部变化会让旧抽样摘要不匹配。
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start(size - 1)).unwrap();
+        file.write_all(b"Y").unwrap();
+        drop(file);
+        assert!(verify_file(&path, &legacy).is_err());
     }
 }

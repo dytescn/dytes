@@ -1,7 +1,8 @@
 use crate::utils::checksum::verify_download;
 use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
-use crate::update::loader::{download_file, fetch_text};
+use crate::update::executable;
+use crate::update::loader::fetch_text;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
 use crate::utils::version::{check_version, clean_declared as parse_version};
 use anyhow::{Context, Result};
@@ -16,7 +17,10 @@ pub struct SysUpdateResult {
     pub init_scripts: Vec<String>,
 }
 
-/// 获取当前操作系统对应的库文件扩展名
+/// 获取当前操作系统对应的库文件扩展名。
+///
+/// 桌面 Linux ARM64（`arm` 平台）统一使用 `.alib`；其余平台沿用系统惯例：
+/// Windows `.dll`、macOS `.dylib`、x86_64 Linux `.so`。
 fn get_lib_extension() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -26,7 +30,11 @@ fn get_lib_extension() -> &'static str {
     {
         "dylib"
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "alib"
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
     {
         "so"
     }
@@ -43,7 +51,7 @@ fn match_lib_filename(dest_filename: &str) -> String {
 
     if !matches!(
         file_ext.to_ascii_lowercase().as_str(),
-        "dll" | "so" | "dylib"
+        "dll" | "so" | "alib" | "dylib"
     ) {
         return dest_filename.to_string();
     }
@@ -143,7 +151,8 @@ pub async fn update_sys_info(
     fs::create_dir_all(&lib_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for dest_filename in exports.values() {
+    for entry in exports.values() {
+        let dest_filename = &entry.file;
         // 平台专用包直接使用清单中的文件名；旧布局按当前系统替换扩展名
         let remote_filename = if platform_tag.is_some() {
             dest_filename.clone()
@@ -154,31 +163,49 @@ pub async fn update_sys_info(
         // 构建 S3 路径
         let s3_path = format!("{}{}", base_path, remote_filename);
 
-        // 本地目标路径 - 使用原始 dest_filename（保持配置文件中的名称）
-        let dest_path = format!("{}/{}", lib_dir, dest_filename);
+        // 本地目标路径保留 exports 中的子目录（I-23）。
+        let dest_path = Path::new(&lib_dir).join(dest_filename);
+        let dest_dir = dest_path.parent().unwrap_or(Path::new(&lib_dir));
+        fs::create_dir_all(dest_dir)?;
+        let dest_dir_str = dest_dir
+            .to_str()
+            .context("库目录不是有效 UTF-8")?;
+        let dest_name = dest_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .context("库文件名不是有效 UTF-8")?;
 
-        println!("  下载: {} -> {}", s3_path, dest_path);
+        println!("  下载: {} -> {}", s3_path, dest_path.display());
 
-        // 下载文件到 lib_dir
-        if !download_file(&s3_path, &lib_dir).await {
-            anyhow::bail!("下载系统库 {} 失败", remote_filename);
+        // 下载文件到目标目录（大文件走分片下载 + 合并）
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_path,
+            dest_dir_str,
+            dest_name,
+            entry.sha256(),
+        )
+        .await
+        {
+            anyhow::bail!("下载系统库 {} 失败: {error:#}", remote_filename);
         }
 
         // 如果下载的文件名与目标文件名不同，需要重命名
-        let downloaded_path = format!("{}/{}", lib_dir, remote_filename);
-        if downloaded_path != dest_path && std::path::Path::new(&downloaded_path).exists() {
-            if std::path::Path::new(&dest_path).exists() {
+        let remote_name = Path::new(&remote_filename)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or(remote_filename.as_str());
+        let downloaded_path = dest_dir.join(remote_name);
+        if downloaded_path != dest_path && downloaded_path.exists() {
+            if dest_path.exists() {
                 std::fs::remove_file(&dest_path)?;
             }
             std::fs::rename(&downloaded_path, &dest_path)?;
             println!("  重命名: {} -> {}", remote_filename, dest_filename);
         }
 
-        verify_download(
-            Path::new(&dest_path),
-            dest_filename,
-            &remote_app_info.checksums,
-        )?;
+        verify_download(&dest_path, dest_filename, &remote_app_info.checksums)?;
+        // sys 包的 sidecar（ffmpeg / ffprobe 等）落盘后需要执行位（I-32）。
+        executable::ensure_executable_if_binary(&dest_path)?;
         println!("  下载完成: {}", dest_filename);
     }
 
@@ -211,7 +238,8 @@ pub async fn update_sys_info(
 
     // 5. 构建 loader 数据；init 脚本记录实际位置（包目录）
     let mut loader = Vec::new();
-    for (source, dest) in exports {
+    for (source, entry) in exports {
+        let dest = &entry.file;
         let file_name = Path::new(dest)
             .file_name()
             .map(|value| value.to_string_lossy().to_string())

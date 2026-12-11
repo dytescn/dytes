@@ -45,6 +45,78 @@ impl PackageType {
     }
 }
 
+/// 导出条目：安装文件名 + 完整 SHA-256。
+///
+/// 兼容两种清单写法：
+/// - 旧格式：`"./target/release/info_lib.dll": "info_lib.dll"`
+/// - 新格式：`"./target/release/info_lib.dll": { "file": "info_lib.dll", "sha256": "..." }`
+///
+/// 发布时会为缺失 `sha256` 的条目计算并回填；序列化统一输出新格式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportEntry {
+    /// 安装到目标目录时使用的文件名（目录由包类型决定）。
+    pub file: String,
+    /// 完整 SHA-256；发布时计算并回填。
+    pub sha256: Option<String>,
+}
+
+impl ExportEntry {
+    pub fn new(file: impl Into<String>) -> Self {
+        Self {
+            file: file.into(),
+            sha256: None,
+        }
+    }
+
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    pub fn sha256(&self) -> Option<&str> {
+        self.sha256.as_deref()
+    }
+}
+
+impl<'de> Deserialize<'de> for ExportEntry {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            String(String),
+            Object {
+                file: String,
+                #[serde(default)]
+                sha256: Option<String>,
+            },
+        }
+
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::String(file) => Self { file, sha256: None },
+            Raw::Object { file, sha256 } => Self { file, sha256 },
+        })
+    }
+}
+
+impl Serialize for ExportEntry {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        let fields = if self.sha256.is_some() { 2 } else { 1 };
+        let mut state = serializer.serialize_struct("ExportEntry", fields)?;
+        state.serialize_field("file", &self.file)?;
+        if let Some(sha256) = &self.sha256 {
+            state.serialize_field("sha256", sha256)?;
+        }
+        state.end()
+    }
+}
+
 /// dytes.json 配置结构（标准格式）
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DytesConfig {
@@ -87,9 +159,9 @@ pub struct DytesConfig {
     #[serde(default, rename = "test-dependency")]
     pub test_dependency: HashMap<String, HashMap<String, String>>,
     #[serde(default)]
-    pub exports: HashMap<String, String>,
+    pub exports: HashMap<String, ExportEntry>,
     #[serde(default, rename = "platform-exports")]
-    pub platform_exports: HashMap<String, HashMap<String, String>>,
+    pub platform_exports: HashMap<String, HashMap<String, ExportEntry>>,
     #[serde(default)]
     pub init: Vec<String>,
     #[serde(default = "default_auto_update", rename = "auto_update")]
@@ -295,8 +367,8 @@ pub fn print_config_info(config: &DytesConfig) {
 
     if !config.exports.is_empty() {
         println!("\n导出文件:");
-        for (source, dest) in &config.exports {
-            println!("  {} -> {}", source, dest);
+        for (source, entry) in &config.exports {
+            println!("  {} -> {}", source, entry.file);
         }
     }
 

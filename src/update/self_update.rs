@@ -8,7 +8,7 @@
 //! 旧版本或下载到不存在的文件。下载完成后校验 SHA-256，再原子替换。
 
 use crate::update::loader;
-use crate::utils::dytes::DytesConfig;
+use crate::utils::dytes::{DytesConfig, ExportEntry};
 use crate::utils::platform;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -44,6 +44,7 @@ pub(crate) async fn download_s3_binary(
     version: &str,
     platform: &str,
     binary: &str,
+    sha256: Option<&str>,
     temp: &Path,
 ) -> Result<String> {
     let key = s3_binary_key(version, platform, binary);
@@ -52,10 +53,11 @@ pub(crate) async fn download_s3_binary(
     fs::create_dir_all(&dir).with_context(|| format!("创建临时目录失败: {}", dir.display()))?;
 
     let dir_str = dir.to_str().context("临时目录路径不是有效 UTF-8")?;
-    let downloaded = loader::download_file(&key, dir_str).await;
-    if !downloaded {
+    if let Err(error) =
+        crate::update::large_download::download_export(&key, dir_str, binary, sha256).await
+    {
         let _ = fs::remove_dir_all(&dir);
-        bail!("S3 下载失败: {key}（请检查 S3 凭证 / 网络）");
+        bail!("S3 下载失败: {key}: {error:#}（请检查 S3 凭证 / 网络）");
     }
 
     let downloaded_path = dir.join(binary);
@@ -132,18 +134,20 @@ fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub(crate) fn binary_name(config: &DytesConfig, platform: &str) -> Result<String> {
+pub(crate) fn binary_entry<'a>(
+    config: &'a DytesConfig,
+    platform: &str,
+) -> Result<&'a ExportEntry> {
     let Some((exports, _)) = platform::select_exports(config, platform) else {
         bail!("dytes 未发布平台 {platform}");
     };
     exports
         .values()
-        .find(|name| {
-            let lower = name.to_ascii_lowercase();
+        .find(|entry| {
+            let lower = entry.file.to_ascii_lowercase();
             lower.ends_with(".exe") || !lower.contains('.')
         })
-        .cloned()
-        .or_else(|| exports.values().next().cloned())
+        .or_else(|| exports.values().next())
         .context("dytes 清单没有导出文件")
 }
 
@@ -261,8 +265,9 @@ pub async fn run(check: bool, force: bool, json_output: bool) -> Result<SelfUpda
 
     println!("更新 dytes: v{current} -> v{latest}（{platform}）");
 
-    let binary = binary_name(&config, &platform)?;
-    let key = download_s3_binary(&latest, &platform, &binary, &temp).await?;
+    let entry = binary_entry(&config, &platform)?;
+    let binary = entry.file.clone();
+    let key = download_s3_binary(&latest, &platform, &binary, entry.sha256(), &temp).await?;
     verify_s3_checksum(&latest, &platform, &binary, &temp).await?;
 
     set_executable(&temp)?;
@@ -313,9 +318,9 @@ mod tests {
     #[test]
     fn picks_platform_binary() {
         let config = manifest();
-        assert_eq!(binary_name(&config, "windows").unwrap(), "dytes.exe");
-        assert_eq!(binary_name(&config, "linux").unwrap(), "dytes.bin");
-        assert_eq!(binary_name(&config, "macos").unwrap(), "dytes.app");
+        assert_eq!(binary_entry(&config, "windows").unwrap().file, "dytes.exe");
+        assert_eq!(binary_entry(&config, "linux").unwrap().file, "dytes.bin");
+        assert_eq!(binary_entry(&config, "macos").unwrap().file, "dytes.app");
     }
 
     #[test]

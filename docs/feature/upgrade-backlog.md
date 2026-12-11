@@ -49,8 +49,8 @@
 
 | 编号 | 事项 | 现状 / 证据 | 建议动作 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| UB-01 | 大文件分片上传与下载 | 方案已确认，见 [large-file-chunks.md](large-file-chunks.md)；`publish` 仍整文件上传 | 按 feature 文档实现发布端 + 下载端 + 清单字段 | P1 | 待实现 |
-| UB-02 | 发布清单合并的幽灵条目与互斥清理 | `checksums` 合并只补缺；新增 `large-files` 后可能出现同键双表、已删除文件被补回；[large-file-chunks.md](large-file-chunks.md) §6.7 已分析 | 合并时当前平台结果优先，只补其它平台键，互斥清理 | P1 | 待设计 |
+| UB-01 | 大文件分片上传与下载 | 已实现（0.2.34）：见 [req](../requirements/large-file-chunks.md)；发布端切片上传 + `info`，下载端按条目 `sha256` 重组 | 后续可补逐片摘要与失败重试 | P1 | 已完成 |
+| UB-02 | 发布清单合并的幽灵条目与互斥清理 | `checksums` 合并只补缺；已删除文件可能被补回；大文件分片见 [需求](../requirements/large-file-chunks.md) | 合并时当前平台结果优先，只补其它平台键，互斥清理 | P1 | 待设计 |
 | UB-03 | `--platform` 未贯穿正式发布 | `docs/commands/publish.md` 注明仅影响计划/校验；正式发布用当前系统平台 | 让 `--platform` 贯穿上传路径与清单；或明确只支持单平台发布并移除误导 | P1 | 待评估 |
 | UB-04 | `--dry-run` 与正式发布两套计划逻辑 | `publish/cli.rs` 生成计划，`publish/dytes.rs` 重新遍历上传 | 抽同一计划对象，dry-run 与正式发布共用 | P2 | 待设计 |
 | UB-05 | 正式发布 `--json` 无结果输出 | 当前 `--json` 只输出计划阶段 | 输出上传结果、索引更新结果、失败项 | P2 | 待实现 |
@@ -67,7 +67,7 @@
 | 编号 | 事项 | 现状 / 证据 | 建议动作 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | UB-13 | 六个 `update_*` 下载循环重复 | `src/update/update_*.rs` 共约 1658 行，下载/校验/重命名逻辑相似 | 抽统一 `download_export` / 校验入口，减少分叉 | P1 | 待设计 |
-| UB-14 | 分片下载统一入口 | 与大文件 feature 联动；目前各 `update_*` 直接 `download_file` | 按 [large-file-chunks.md](large-file-chunks.md) §7 接入 | P1 | 待实现 |
+| UB-14 | 分片下载统一入口 | 已实现（0.2.34）：各 `update_*` 通过 `large_download::download_export` 接入 | 可继续抽出统一 `download_export` 以减少循环重复（见 UB-13） | P1 | 已完成 |
 | UB-15 | `.part` 命名冲突 | 使用 `with_extension("part")`，`scene.dat` → `scene.part`；极端情况下与另一导出同名 | 评估改为追加 `.part` 后缀；或在清单层禁止冲突名 | P2 | 待评估 |
 | UB-16 | S3 路径识别硬编码 | `src/update/loader.rs::is_s3_path` 固定前缀列表 | 与 `utils/package.rs` 的前缀映射统一；新增布局时自动覆盖 | P2 | 待实现 |
 | UB-17 | `update --type` 只影响 `--check` | `docs/commands/update.md` 参数表注明 | 让 `--type` 在完整更新链路生效 | P1 | 待实现 |

@@ -4,7 +4,7 @@ use std::fs;
 use crate::utils::checksum::verify_download;
 use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
-use crate::update::loader::{download_file, fetch_text};
+use crate::update::loader::fetch_text;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
 use crate::utils::version::{check_version, clean_declared as parse_version};
 
@@ -73,14 +73,22 @@ pub async fn update_model_info(name: String, declared_version: String) -> Result
     println!("  安装目录: {}", model_dir);
 
     let mut loader = Vec::new();
-    for (source_path, dest_filename) in exports {
+    for (source_path, entry) in exports {
+        let dest_filename = &entry.file;
         if dest_filename.contains('/') || dest_filename.contains(std::path::MAIN_SEPARATOR) {
             anyhow::bail!("不支持的导出路径（只允许文件名）: {}", dest_filename);
         }
         let s3_file = format!("{}{}", base_path, dest_filename);
         println!("  下载: {} -> {}/{}", s3_file, model_dir, dest_filename);
-        if !download_file(&s3_file, &model_dir).await {
-            anyhow::bail!("下载模型 {}/{} 失败", name, dest_filename);
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_file,
+            &model_dir,
+            dest_filename,
+            entry.sha256(),
+        )
+        .await
+        {
+            anyhow::bail!("下载模型 {}/{} 失败: {error:#}", name, dest_filename);
         }
         verify_download(
             std::path::Path::new(&format!("{}/{}", model_dir, dest_filename)),

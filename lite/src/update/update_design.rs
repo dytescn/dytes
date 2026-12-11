@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::utils::checksum::verify_download;
 use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
-use crate::update::loader::{download_file, fetch_text};
+use crate::update::loader::fetch_text;
 use crate::update::lock::{
     get_package_from_lock, get_package_version_from_lock, update_package_in_lock,
 };
@@ -136,7 +136,7 @@ pub async fn update_design_info(
         kind.local_dir(),
         name
     );
-    let files: Vec<String> = exports.values().cloned().collect();
+    let files: Vec<String> = exports.values().map(|entry| entry.file.clone()).collect();
 
     // 3. 版本比较：锁文件版本不低于远程版本时跳过
     if !force {
@@ -164,7 +164,8 @@ pub async fn update_design_info(
     println!("  安装目录: {}", package_dir);
 
     // 4. 下载导出文件
-    for dest_filename in exports.values() {
+    for entry in exports.values() {
+        let dest_filename = &entry.file;
         if dest_filename.contains('/') || dest_filename.contains('\\') {
             anyhow::bail!("不支持的导出路径（只允许文件名）: {}", dest_filename);
         }
@@ -172,8 +173,15 @@ pub async fn update_design_info(
         let s3_file = format!("{}{}", base_path, dest_filename);
         println!("  下载: {} -> {}/{}", s3_file, package_dir, dest_filename);
 
-        if !download_file(&s3_file, &package_dir).await {
-            anyhow::bail!("下载 {}/{} 失败", name, dest_filename);
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_file,
+            &package_dir,
+            dest_filename,
+            entry.sha256(),
+        )
+        .await
+        {
+            anyhow::bail!("下载 {}/{} 失败: {error:#}", name, dest_filename);
         }
 
         verify_download(
@@ -197,9 +205,14 @@ pub async fn update_design_info(
     if kind == DesignKind::Plugin {
         let lib_dir = format!("{}/libary", app_dir.trim_end_matches('/'));
         fs::create_dir_all(&lib_dir)?;
-        for dest_filename in exports.values() {
+        for entry in exports.values() {
+            let dest_filename = &entry.file;
             let lower = dest_filename.to_ascii_lowercase();
-            if lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib") {
+            if lower.ends_with(".dll")
+                || lower.ends_with(".so")
+                || lower.ends_with(".alib")
+                || lower.ends_with(".dylib")
+            {
                 let src = format!("{}/{}", package_dir, dest_filename);
                 let dst = format!("{}/{}", lib_dir, dest_filename);
                 if std::path::Path::new(&src).exists() {
@@ -225,8 +238,8 @@ pub async fn update_design_info(
 
     // 8. 写锁文件
     let mut loader = Vec::new();
-    for (source, dest) in exports {
-        loader.push(vec![source.clone(), dest.clone()]);
+    for (source, entry) in exports {
+        loader.push(vec![source.clone(), entry.file.clone()]);
     }
     update_package_in_lock(
         remote_info.uuid.as_deref(),
@@ -353,21 +366,27 @@ fn verify_mcp_libraries(package_dir: &str, app_dir: &str) -> Result<()> {
 
 fn verify_mcp_library(app_dir: &str, library: &str, expected_uuid: &str) -> Result<()> {
     let platform = crate::utils::platform::current_platform();
-    let ext = match platform.as_str() {
-        "windows" => "dll",
-        "macos" => "dylib",
-        _ => "so",
+    // arm 平台统一使用 `.alib`，同时兼容按 `.so` 发布的历史包。
+    let exts: &[&str] = match platform.as_str() {
+        "windows" => &["dll"],
+        "macos" => &["dylib"],
+        "arm" => &["alib", "so"],
+        _ => &["so"],
     };
-    let lib_path = Path::new(app_dir)
-        .join("libary")
-        .join(format!("{library}.{ext}"));
-    if !lib_path.is_file() {
+    let libary = Path::new(app_dir).join("libary");
+    let Some(_lib_path) = exts
+        .iter()
+        .map(|ext| libary.join(format!("{library}.{ext}")))
+        .find(|path| path.is_file())
+    else {
+        let tried: Vec<String> = exts.iter().map(|ext| format!("{library}.{ext}")).collect();
         anyhow::bail!(
-            "库文件不存在: {}；请在插件 dytes.json 的 dependencies-sys 中声明 {}",
-            lib_path.display(),
+            "库文件不存在: {}（尝试: {}）；请在插件 dytes.json 的 dependencies-sys 中声明 {}",
+            libary.display(),
+            tried.join(", "),
             library
         );
-    }
+    };
 
     let manifest_path = Path::new(app_dir)
         .join("libary")

@@ -11,7 +11,13 @@ use crate::update::script;
 const PID_FILE: &str = "./run.pid";
 
 /// cyctron 的候选文件名（发布产物按平台命名，安装器可能创建无后缀入口）。
-const CYCTRON_CANDIDATES: [&str; 4] = ["cyctron", "cyctron.exe", "cyctron.bin", "cyctron.app"];
+const CYCTRON_CANDIDATES: [&str; 5] = [
+    "cyctron",
+    "cyctron.exe",
+    "cyctron.bin",
+    "cyctron.arm",
+    "cyctron.app",
+];
 
 /// 指定目录是否存在 cyctron 可执行文件。
 pub fn cyctron_available_in(dir: &Path) -> bool {
@@ -140,15 +146,23 @@ fn wait_for_port(port: u16, timeout: Duration) -> bool {
 
 /// 启动 cyctron（公共导出）。
 pub fn start_cyctron() -> Result<()> {
-    // 发布产物按平台命名（cyctron.bin / cyctron.app）；安装器会创建无后缀
-    // 的 `cyctron` 命令入口。这里按优先级回退，兼容旧安装。
-    let candidates = ["./cyctron", "./cyctron.exe", "./cyctron.bin", "./cyctron.app"];
+    // 发布产物按平台命名（cyctron.bin / cyctron.arm / cyctron.app）；安装器会创建
+    // 无后缀的 `cyctron` 命令入口。这里按优先级回退，兼容旧安装。
+    let candidates = [
+        "./cyctron",
+        "./cyctron.exe",
+        "./cyctron.bin",
+        "./cyctron.arm",
+        "./cyctron.app",
+    ];
     let exe = candidates
         .iter()
         .copied()
         .find(|path| Path::new(path).is_file())
         .ok_or_else(|| {
-            anyhow::anyhow!("未找到 cyctron（cyctron / cyctron.exe / cyctron.bin / cyctron.app）")
+            anyhow::anyhow!(
+                "未找到 cyctron（cyctron / cyctron.exe / cyctron.bin / cyctron.arm / cyctron.app）"
+            )
         })?;
     let exe_name = Path::new(exe)
         .file_name()

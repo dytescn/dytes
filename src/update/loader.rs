@@ -20,7 +20,8 @@ fn is_s3_path(path: &str) -> bool {
             || path.starts_with("webs/")
             || path.starts_with("design_plugins/")
             || path.starts_with("design_soft/")
-            || path.starts_with("models/"))
+            || path.starts_with("models/")
+            || path.starts_with("large/"))
 }
 
 const FETCH_RETRIES: u32 = 3;
@@ -86,8 +87,47 @@ pub async fn fetch_text(path_or_url: &str) -> Result<String> {
     Err(anyhow!("读取 {} 失败: {}", path_or_url, last_error))
 }
 
-async fn fetch_s3_text(object_name: &str) -> Result<String> {
+/// 读取远程文本；对象不存在时返回 `None`，其它错误照常返回。
+///
+/// 用于探测 `large/<sha256>/info` 这类可选对象，避免把 404 当成网络故障重试。
+pub async fn fetch_optional_text(path_or_url: &str) -> Result<Option<String>> {
+    if !is_s3_path(path_or_url) {
+        return Ok(None);
+    }
+    if let Err(hint) = s3::ensure_credentials() {
+        return Err(anyhow!(
+            "读取 {} 失败: S3 对象读取失败（{hint}）",
+            path_or_url
+        ));
+    }
+
     let client = s3::client().await;
+    let response = client
+        .get_object()
+        .bucket(s3::bucket())
+        .key(path_or_url)
+        .send()
+        .await;
+
+    match response {
+        Ok(response) => {
+            let bytes = response.body.collect().await.context("读取 S3 响应失败")?;
+            let text = String::from_utf8(bytes.into_bytes().to_vec())
+                .with_context(|| format!("{} 不是有效的 UTF-8 文本", path_or_url))?;
+            Ok(Some(text))
+        }
+        Err(error) => {
+            let text = format!("{error}").to_ascii_lowercase();
+            if text.contains("nosuchkey") || text.contains("404") || text.contains("not found") {
+                Ok(None)
+            } else {
+                Err(anyhow!("S3 对象读取失败: {}: {}", path_or_url, error))
+            }
+        }
+    }
+}
+
+async fn fetch_s3_text(object_name: &str) -> Result<String> {    let client = s3::client().await;
 
     let response = client
         .get_object()

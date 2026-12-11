@@ -2,6 +2,7 @@ pub mod cli;
 pub mod dytes;
 pub mod env;
 pub mod executable;
+pub mod large_download;
 pub mod loader;
 pub mod lock;
 pub mod script;

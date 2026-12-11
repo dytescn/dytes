@@ -88,6 +88,32 @@ fn set_executable(path: &Path) -> std::io::Result<()> {
     fs::set_permissions(path, permissions)
 }
 
+/// 对可执行产物恢复 0755；文本与库文件跳过（I-32：sys 包的 sidecar
+/// `ffmpeg` / `ffprobe` 需要执行位）。
+#[cfg(unix)]
+pub(crate) fn ensure_executable_if_binary(path: &Path) -> Result<()> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "json" | "md" | "ts" | "txt" | "toml" | "yml" | "yaml" | "dll" | "so" | "alib" | "dylib"
+    ) {
+        return Ok(());
+    }
+    set_executable(path)
+        .with_context(|| format!("设置执行位失败: {}", path.display()))?;
+    Ok(())
+}
+
+/// Windows 通过扩展名判断可执行性，不需要额外设置。
+#[cfg(not(unix))]
+pub(crate) fn ensure_executable_if_binary(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
 #[cfg(not(unix))]
 pub fn install_command_alias(_dir: &Path, _filename: &str) -> Result<()> {
     Ok(())

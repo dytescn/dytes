@@ -339,9 +339,16 @@ mod windows {
             let config = self_update::fetch_s3_versioned_manifest(&version)
                 .await
                 .unwrap_or(manifest);
-            let binary = self_update::binary_name(&config, "windows")?;
+            let (binary, sha256) = self_update::binary_entry(&config, "windows")?;
             log.line(format!("在线版本: v{version}（{binary}）"));
-            self_update::download_s3_binary(&version, "windows", &binary, temp).await?;
+            self_update::download_s3_binary(
+                &version,
+                "windows",
+                &binary,
+                sha256.as_deref(),
+                temp,
+            )
+            .await?;
             self_update::verify_s3_checksum(&version, "windows", &binary, temp).await?;
             log.line("SHA-256 校验通过");
             Ok((version, "online"))

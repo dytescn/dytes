@@ -48,7 +48,14 @@ tests/             集成测试
   "version": "0.1.0",
   "type": "sys",
   "exports": {},
-  "platform-exports": { "windows": { "./target/release/info_lib.dll": "libary/info_lib.dll" } },
+  "platform-exports": {
+    "windows": {
+      "./target/release/info_lib.dll": {
+        "file": "info_lib.dll",
+        "sha256": "<完整 SHA-256>"
+      }
+    }
+  },
   "init": [],
   "dependencies-core": {},
   "dependencies-sys": {},
@@ -70,9 +77,21 @@ tests/             集成测试
   （当前包自身不下载，见 [commands/test.md §4.1](commands/test.md#41-依赖下载规则)）；
 - 设计插件的 `mcp` 字段固定为 `mcp.json`，MCP 工具的文件布局、字段与校验规则
   见 [mcp.md](mcp.md)；
-- `checksums` 记录普通产物的抽样校验；大文件（>30 MiB 且非可执行 / 库文件）
-  规划使用 `large-files` 记录分片描述（**尚未实现**），与 `checksums` 二选一，
-  分片布局与字段见 [feature/large-file-chunks.md](feature/large-file-chunks.md)。
+- `exports` / `platform-exports` 的 value 有两种写法：
+  - 旧格式：`"info_lib.dll"`（安装文件名，目录由包类型决定）；
+  - 新格式：`{ "file": "info_lib.dll", "sha256": "<完整 SHA-256>" }`。
+  发布时会对当前平台的每个导出计算 SHA-256 并写回本地 `dytes.json`，远端清单使用新格式；
+- value 是**安装文件名（可含子目录）**，不是相对包根的目标路径：目录由包类型决定
+  （`sys` → `libary/`，`core` → 应用根，`web` → `web/<name>/`）。
+  例如 `sys` 包写 `"info_lib.dll"` 会装到 `libary/info_lib.dll`；写成
+  `"libary/info_lib.dll"` 会得到 `libary/libary/info_lib.dll`；
+- 大于 30 MiB 的导出文件在发布时按 1 MiB 切片，上传到
+  `large/<sha256>/<五位序号>`，全部分片成功后上传 `large/<sha256>/info`
+  （JSON：`{"chunks": N, "size": S}`），不再上传原文件；`info` 已存在时视为
+  内容已发布，跳过上传；
+- 下载时若清单条目带 `sha256`，先探测 `large/<sha256>/info`：存在则下载分片、
+  本地合并并校验完整 SHA-256；不存在则按普通文件下载；
+- `checksums` 继续记录普通产物的完整 SHA-256，兼容既有校验逻辑。
 
 ### 3.3 锁文件 `dytes.lock`
 

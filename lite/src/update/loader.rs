@@ -19,7 +19,8 @@ fn is_s3_path(path: &str) -> bool {
             || path.starts_with("webs/")
             || path.starts_with("design_plugins/")
             || path.starts_with("design_soft/")
-            || path.starts_with("models/"))
+            || path.starts_with("models/")
+            || path.starts_with("large/"))
 }
 
 const FETCH_RETRIES: u32 = 3;
@@ -83,6 +84,33 @@ pub async fn fetch_text(path_or_url: &str) -> Result<String> {
     }
 
     Err(anyhow!("读取 {} 失败: {}", path_or_url, last_error))
+}
+
+/// 读取远程文本；对象不存在时返回 `None`，其它错误照常返回。
+///
+/// 用于探测 `large/<sha256>/info` 这类可选对象，避免把 404 当成网络故障重试。
+pub async fn fetch_optional_text(path_or_url: &str) -> Result<Option<String>> {
+    if !is_s3_path(path_or_url) {
+        return Ok(None);
+    }
+    if let Err(hint) = s3::ensure_credentials() {
+        return Err(anyhow!(
+            "读取 {} 失败: S3 对象读取失败（{hint}）",
+            path_or_url
+        ));
+    }
+
+    match s3::get_text(path_or_url).await {
+        Ok(text) => Ok(Some(text)),
+        Err(error) => {
+            let text = format!("{error:#}").to_ascii_lowercase();
+            if text.contains("不存在") || text.contains("not found") || text.contains("nosuchkey") {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 async fn fetch_s3_text(object_name: &str) -> Result<String> {

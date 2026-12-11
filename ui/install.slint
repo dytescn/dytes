@@ -1,4 +1,4 @@
-// Piksel 应用安装向导（仅 app 类型）。
+// 应用安装向导（仅 app 类型）。
 // 设计 token 参考 funxdata/stylesheet：
 // 主文本 #334155、次要 #64748B、边框 #D1D5DB、背景 #F3F4F6；
 // 正文 14px、辅助 12px，按钮使用品牌色 #70ffaf。
@@ -202,7 +202,7 @@ component InstallPage inherits Rectangle {
         }
 
         Text {
-            text: "Piksel 将安装到下面的目录，请选择有写入权限的位置。";
+            text: "将安装到下面的目录，请选择有写入权限的位置。";
             font-size: 14px;
             color: #64748B;
         }
@@ -413,7 +413,7 @@ component FinishPage inherits Rectangle {
         }
 
         Text {
-            text: "Piksel 已安装到：";
+            text: "已安装到：";
             font-size: 12px;
             color: #64748B;
             horizontal-alignment: center;
@@ -442,7 +442,7 @@ component FinishPage inherits Rectangle {
             alignment: center;
 
             PrimaryButton {
-                text: "启动 Piksel";
+                text: "启动";
                 clicked => {
                     root.launch_app();
                 }
@@ -475,7 +475,7 @@ component FinishPage inherits Rectangle {
 export component MainWindow inherits Window {
     width: 720px;
     height: 500px;
-    title: "Piksel 应用安装";
+    title: "应用安装";
     // 与更新窗口一致：kiosk / 全屏宿主下安装窗口也需要置顶。
     // 窗口映射前设置会被后端丢弃，由 Rust 侧在显示后延迟置 true。
     in-out property <bool> pin_top: false;
@@ -483,7 +483,7 @@ export component MainWindow inherits Window {
     background: #F3F4F6;
 
     in-out property <int> page_idx: 0;
-    in-out property <string> install_path: "/opt/piksel";
+    in-out property <string> install_path: "/opt/dytes";
     in-out property <bool> install_failed: false;
     in-out property <string> launch_error: "";
     callback start_install();
@@ -525,7 +525,7 @@ export component MainWindow inherits Window {
                 spacing: 2px;
 
                 Text {
-                    text: "Piksel";
+                    text: "Dytes";
                     font-size: 18px;
                     font-weight: 600;
                     color: #334155;
@@ -606,7 +606,7 @@ export component MainWindow inherits Window {
         }
 
         Text {
-            text: "dytes · Piksel 包管理";
+            text: "dytes 包管理";
             font-size: 12px;
             color: #64748B;
             horizontal-alignment: center;

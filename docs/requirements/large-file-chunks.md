@@ -1,9 +1,12 @@
 # 需求：大文件分片上传与内容寻址去重
 
-**状态**：方案已确认，待实现（2026-12-03）
+**状态**：已实现（0.2.34 起）
 **提出日期**：2026-12-03
 **关联**：[dytes.md](../dytes.md)（包模型与清单）、[publish.md](../commands/publish.md)（发布流程）、[update.md](../commands/update.md)（更新与下载）、[../issues.md](../issues.md)（S3 读写与索引问题）
-**详细分析**：[../feature/large-file-chunks.md](../feature/large-file-chunks.md)（代码走读、算法、性能、安全、测试与实施计划）
+
+> 实现差异：分片描述对象为 `large/<sha256>/info`（下文 `manifest.json` 均指它）；
+> 清单不新增 `large-files`，改为导出条目携带 `{ "file": ..., "sha256": ... }`；
+> 发布阈值为 30 MiB，超过即分片。
 
 ## 1. 背景
 
@@ -19,8 +22,9 @@
    S3 存储；发布者每次都要等待整文件上传完成。
 2. **上传不可恢复**：现有实现虽然有 100 MiB 以上走 S3 multipart，但中断后仍需
    从头判断，且没有“内容不变就复用”的机制。
-3. **校验粒度不足**：现有 `checksums` 对大于 8 MiB 的文件只抽样首尾 4 MiB，
-   无法证明整文件内容一致；对大文件去重来说，抽样摘要不能作为唯一性依据。
+3. **校验粒度不足**（需求提出时的现状）：`checksums` 当时对大于 8 MiB 的文件只抽样
+   首尾 4 MiB；该算法后来已改为全量 SHA-256，但分片仍需要按分片计算摘要，
+   不能把整文件摘要当作分片完整性证明。
 
 本需求引入**按内容寻址的分片存储**：大文件按完整 SHA-256 与固定分片大小拆分，
 分片路径只由文件内容决定；内容不变时后续发布直接复用已有分片，不再重复上传。
@@ -36,13 +40,13 @@
 | G2 | 发布与下载都支持分片；客户端能按清单重组出与原文件完全一致的文件 |
 | G3 | 内容未变化时，重复发布不重传分片，`dytes.json` 中继续保留分片描述 |
 | G4 | 分片下载支持断点续传，失败不留下半成品目标文件 |
-| G5 | 使用完整 SHA-256 与分片长度做完整性校验，而不是抽样摘要 |
+| G5 | 使用完整 SHA-256 与分片长度做完整性校验，而不是普通 checksum |
 | G6 | 与现有小文件、`checksums`、多平台清单合并逻辑兼容 |
 
 ### 2.2 非目标
 
-- 不改变可执行文件、库文件的现有上传方式：这类文件仍整文件上传，避免破坏
-  可执行产物的发布与校验链路；
+- 不再按文件类型区分上传方式：实现中超过 30 MiB 的导出文件（含可执行文件、
+  库文件）一律分片，下载端重组后仍校验完整 SHA-256；
 - 不做 S3 分片对象的历史清理 / GC（本期只新增，不删除旧分片）；
 - 不做跨账号 / 跨 bucket 的去重；
 - 不做分片级并发上传（本期顺序上传，后续可优化）；
@@ -55,7 +59,7 @@
 | --- | --- |
 | 大文件 | 大小**严格大于** 30 MiB，且扩展名不在排除黑名单中的导出文件 |
 | 分片 | 大文件按 `CHUNK_SIZE` 切出的连续字节段，序号从 `0` 开始 |
-| 文件 SHA-256 | 对整个文件内容计算的 SHA-256，不是现有 `checksums` 的抽样摘要 |
+| 文件 SHA-256 | 对整个文件内容计算的 SHA-256；分片场景按重组后的文件计算，普通 `checksums` 当前也是全量 |
 | 分片描述 | `manifest.json` / `large-files` 中的记录，包含 sha、大小、分片大小、分片数 |
 | 内容寻址 | 远程路径由文件内容（sha）决定，与包名、版本、文件名无关 |
 
@@ -217,9 +221,9 @@ large/abc.../manifest.json
 
 ### 7.4 与 `checksums` 的关系
 
-- 普通文件：继续写 `checksums`，沿用现有抽样规则（≤8 MiB 全量，>8 MiB 首尾
-  4 MiB）；
-- 分片文件：不再写 `checksums`，避免下载端误用抽样摘要校验完整文件；
+- 普通文件：继续写 `checksums`（当前为全量 SHA-256；旧清单的 `sampled` 条目
+  校验时按抽样规则重算）；
+- 分片文件：不再写 `checksums`，避免下载端误用普通 checksum 校验分片文件；
 - 下载端命中 `large-files` 时跳过 `verify_download`，改用分片重组后的完整
   SHA-256 校验。
 
@@ -231,7 +235,7 @@ large/abc.../manifest.json
 2. 对每个导出文件：
    - 文件不存在：标记缺失；
    - 命中 §5 判定：计算完整 SHA-256 与分片描述；
-   - 否则：沿用现有 `digest_file` 抽样摘要；
+   - 否则：沿用现有 `digest_file` 全量摘要；
 3. 计划中携带分片信息，便于发布前确认。
 
 文本输出示例：
@@ -335,7 +339,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
    - 计算完整 SHA-256，必须等于清单中的 `sha256`；
    - 任一项失败：删除 `.part`，返回错误，不覆盖目标文件；
 5. 校验通过后原子重命名 `.part` 为目标文件；
-6. 不调用抽样 `verify_download`。
+6. 不调用普通文件的 `verify_download`。
 
 ### 9.3 失败与锁文件
 
@@ -456,7 +460,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 | `src/publish/dytes.rs` | 分片上传、去重判断、清单写入与合并 |
 | `src/publish/loader.rs` | 分片上传的静默重试入口（避免逐片日志刷屏） |
 | `src/update/loader.rs` | `download_export`、分片重组、断点续传、完整校验 |
-| `src/update/update_app.rs` / `update_os.rs` / `update_sys.rs` / `update_webs.rs` / `update_design.rs` / `update_model.rs` | 下载入口改为 `download_export`，命中分片时跳过抽样校验 |
+| `src/update/update_app.rs` / `update_os.rs` / `update_sys.rs` / `update_webs.rs` / `update_design.rs` / `update_model.rs` | 下载入口改为 `download_export`，命中分片时跳过普通校验 |
 | `tests/large_file.rs`（新增） | 判定、路径、序列化、分片数、平台回退 |
 | `tests/cli_publish.rs` | dry-run 分片计划、排除规则 |
 | `tests/cli_update.rs` | 分片下载与重组（需要可控的 S3 / 本地模拟） |

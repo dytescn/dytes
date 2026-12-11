@@ -10,6 +10,9 @@ use std::fs;
 use std::path::Path;
 use uuid::Uuid;
 
+/// 发布时超过该大小的文件改为内容寻址切片（30 MiB）。
+const LARGE_FILE_THRESHOLD: u64 = 30 * 1024 * 1024;
+
 /// 根据 type 获取对应的远程路径前缀
 fn get_remote_prefix(pkg_type: &str, name: &str) -> String {
     match pkg_type {
@@ -227,6 +230,117 @@ fn ensure_manifest_uuid(json_path: &Path, raw: &str) -> Result<String> {
     Ok(uuid)
 }
 
+/// 用当前平台导出的完整 SHA-256 更新清单条目，返回是否有改动。
+///
+/// 旧格式（value 为字符串）会升级为 `{ "file": ..., "sha256": ... }`；
+/// `platform_tag` 为 `None` 时更新 `exports`，否则更新对应平台的 `platform-exports`。
+fn update_manifest_exports(
+    manifest: &mut Value,
+    platform_tag: Option<&str>,
+    sha256s: &HashMap<String, String>,
+) -> Result<bool> {
+    let object = manifest
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("dytes.json 不是 JSON 对象"))?;
+
+    let exports_value = match platform_tag {
+        Some(platform) => object
+            .entry("platform-exports".to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("dytes.json 的 platform-exports 不是对象"))?
+            .entry(platform.to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new())),
+        None => object
+            .entry("exports".to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new())),
+    };
+    let exports = exports_value
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("dytes.json 的 exports 不是对象"))?;
+
+    let mut changed = false;
+    for (source, sha256) in sha256s {
+        let Some(entry) = exports.get_mut(source) else {
+            anyhow::bail!("清单中缺少导出条目: {source}");
+        };
+        match entry {
+            Value::String(file) => {
+                let file = file.clone();
+                *entry = serde_json::json!({ "file": file, "sha256": sha256 });
+                changed = true;
+            }
+            Value::Object(map) => {
+                if map.get("sha256").and_then(Value::as_str) != Some(sha256.as_str()) {
+                    map.insert("sha256".to_string(), Value::String(sha256.clone()));
+                    changed = true;
+                }
+            }
+            _ => anyhow::bail!("不支持的导出条目格式: {source}"),
+        }
+    }
+    Ok(changed)
+}
+
+/// 上传大文件切片到 `large/<sha256>/<序号>`，全部成功后写 `info`。
+///
+/// 切片与 `info` 都上传完成后，才认为该内容已发布；`info` 是下载端的索引。
+fn upload_large_file(path: &Path, sha256: &str, size: u64, bucket: &str) -> Result<()> {
+    let temp_dir =
+        std::env::temp_dir().join(format!("dytes-large-{}-{}", std::process::id(), sha256));
+    if temp_dir.exists() {
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    let result = (|| -> Result<()> {
+        let parts = crate::utils::large::split_file_chunks(path, &temp_dir)?;
+        for (index, part) in parts.iter().enumerate() {
+            let object_name = format!("large/{}/{:05}", sha256, index);
+            let part_path = part
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("切片路径不是合法 UTF-8: {}", part.display()))?;
+            if !upload_file(part_path, bucket, &object_name) {
+                anyhow::bail!("上传切片失败: {object_name}");
+            }
+        }
+
+        let info = serde_json::json!({ "chunks": parts.len(), "size": size });
+        let info_key = format!("large/{}/info", sha256);
+        let bytes = serde_json::to_vec_pretty(&info)?;
+        if !upload_bytes(&bytes, bucket, &info_key) {
+            anyhow::bail!("上传分片信息失败: {info_key}");
+        }
+        println!("   分片上传完成: {} 片 -> {}", parts.len(), info_key);
+        Ok(())
+    })();
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    result
+}
+
+/// checksum 键：平台专属导出使用 `<platform>/<file>`；共用 `exports` 的
+/// 对象不区分平台，直接使用 `<file>`，避免跨平台读到陈旧校验值（I-31）。
+pub fn checksum_key(platform: &str, platform_tag: Option<&str>, file: &str) -> String {
+    if platform_tag.is_some() {
+        format!("{}/{}", platform, file)
+    } else {
+        file.to_string()
+    }
+}
+
+/// 共用 `exports` 的对象不区分平台：删除与本次共用文件同名的历史
+/// `<platform>/<file>` 键，避免更新端命中陈旧校验值（I-31）。
+pub fn prune_platform_prefixed(
+    merged: &mut HashMap<String, FileChecksum>,
+    shared: &HashMap<String, FileChecksum>,
+) {
+    merged.retain(|key, _| {
+        !key.split_once('/')
+            .map(|(_, file)| shared.contains_key(file))
+            .unwrap_or(false)
+    });
+}
+
 /// 发布包
 ///
 /// 发布顺序：导出文件 -> dytes.json -> packages.json。
@@ -285,7 +399,7 @@ pub fn publish_with_options(
     let uuid = ensure_manifest_uuid(json_path, &content)?;
     let manifest_text = fs::read_to_string(json_path)
         .with_context(|| format!("读取文件失败: {}", json_path.display()))?;
-    let manifest: Value =
+    let mut manifest: Value =
         serde_json::from_str(&manifest_text).with_context(|| "解析 dytes.json 失败")?;
 
     // app 类型可以只是应用与依赖的集合；没有导出文件时按仅清单发布。
@@ -337,13 +451,15 @@ pub fn publish_with_options(
     let mut success_count = 0;
     let mut fail_count = 0;
     let mut checksums: HashMap<String, FileChecksum> = HashMap::new();
+    let mut export_sha256: HashMap<String, String> = HashMap::new();
 
     if exports.is_empty() {
         println!("没有导出文件，跳过文件上传");
     } else {
         println!("上传导出文件...");
 
-        for (local_path, remote_name) in exports {
+        for (local_path, entry) in exports {
+            let remote_name = &entry.file;
             // 处理本地路径
             let local_path_clean = local_path.trim_start_matches("./");
             let full_local_path = json_dir.join(local_path_clean);
@@ -359,41 +475,42 @@ pub fn publish_with_options(
             let remote_name_clean = remote_name.trim_start_matches("./");
             let object_name = format!("{}{}", base_path, remote_name_clean);
 
-            println!("  上传: {} -> {}", full_local_path.display(), object_name);
+            let checksum = digest_file(&full_local_path)
+                .with_context(|| format!("计算校验失败: {}", full_local_path.display()))?;
+            println!("   校验: SHA-256 {}", checksum.sha256);
 
-            let mut skipped = false;
-            let is_large_file = fs::metadata(&full_local_path)
-                .map(|m| m.len() > 100 * 1024 * 1024)
-                .unwrap_or(false);
-            if is_large_file {
-                match object_exists(bucket, &object_name) {
-                    Ok(true) => {
-                        println!("   大文件对象已存在，跳过重复上传");
-                        skipped = true;
+            if checksum.size > LARGE_FILE_THRESHOLD {
+                // 大文件走内容寻址切片，不再上传原始文件。
+                let info_key = format!("large/{}/info", checksum.sha256);
+                let exists = match object_exists(bucket, &info_key) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        println!("   检查分片信息失败，继续上传: {}", error);
+                        false
                     }
-                    Ok(false) => {}
-                    Err(e) => println!("   检查对象是否存在失败，继续上传: {}", e),
+                };
+                if exists {
+                    println!("   分片已存在，跳过上传: {}", info_key);
+                } else {
+                    upload_large_file(&full_local_path, &checksum.sha256, checksum.size, bucket)
+                        .with_context(|| {
+                            format!("分片上传失败: {}", full_local_path.display())
+                        })?;
+                }
+            } else {
+                println!("  上传: {} -> {}", full_local_path.display(), object_name);
+                if !upload_file(full_local_path.to_str().unwrap(), bucket, &object_name) {
+                    fail_count += 1;
+                    continue;
                 }
             }
 
-            if !skipped && !upload_file(full_local_path.to_str().unwrap(), bucket, &object_name) {
-                fail_count += 1;
-                continue;
-            }
-
             success_count += 1;
-            let checksum = digest_file(&full_local_path)
-                .with_context(|| format!("计算校验失败: {}", full_local_path.display()))?;
-            if checksum.sampled {
-                println!(
-                    "   校验: SHA-256 {} (抽样首尾 {} MiB)",
-                    checksum.sha256,
-                    checksum.sample_bytes / 1024 / 1024
-                );
-            } else {
-                println!("   校验: SHA-256 {}", checksum.sha256);
-            }
-            checksums.insert(format!("{}/{}", platform, remote_name_clean), checksum);
+            export_sha256.insert(local_path.clone(), checksum.sha256.clone());
+            checksums.insert(
+                checksum_key(&platform, platform_tag, remote_name_clean),
+                checksum,
+            );
         }
 
         println!();
@@ -405,6 +522,16 @@ pub fn publish_with_options(
         if fail_count > 0 {
             bail!("有 {} 个导出文件上传失败，已中止发布", fail_count);
         }
+    }
+
+    // 4.1 用当前平台产物的完整 SHA-256 更新清单，并写回本地 dytes.json。
+    if !export_sha256.is_empty()
+        && update_manifest_exports(&mut manifest, platform_tag, &export_sha256)?
+    {
+        let updated = serde_json::to_string_pretty(&manifest)?;
+        fs::write(json_path, &updated)
+            .with_context(|| format!("写回 SHA-256 到 {} 失败", json_path.display()))?;
+        println!("  dytes.json 已更新导出文件 SHA-256");
     }
 
     // 5. 上传带 checksums 的 dytes.json
@@ -442,6 +569,11 @@ pub fn publish_with_options(
             Ok(None) => {}
             Err(error) => println!("  读取已有清单失败，跳过 checksum 合并: {}", error),
         }
+    }
+    // 共用 `exports` 的对象不区分平台：清理历史清单里同文件的
+    // `<platform>/<file>` 旧键，避免更新端命中陈旧校验值（I-31）。
+    if platform_tag.is_none() {
+        prune_platform_prefixed(&mut merged_checksums, &checksums);
     }
     let mut merged_manifest = manifest.clone();
     merged_manifest["checksums"] = serde_json::to_value(&merged_checksums)?;

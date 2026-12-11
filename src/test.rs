@@ -442,7 +442,8 @@ fn rehearse(
     }
 
     let mut seen_dest = HashSet::new();
-    for (source, dest) in exports {
+    for (source, entry) in exports {
+        let dest = &entry.file;
         let dest_path = Path::new(dest);
         let label = format!("导出文件 {}", dest);
         if !is_safe_relative(dest_path) || dest_path.as_os_str().is_empty() {
@@ -465,7 +466,7 @@ fn rehearse(
             continue;
         }
 
-        if let Some(expected) = checksum_for(outcome, dest) {
+        if let Some(expected) = checksum_for(outcome, dest.as_str()) {
             match verify_file(&source_path, expected) {
                 Ok(()) => report.pass(format!("checksum {dest}"), expected.sha256.clone()),
                 Err(error) => {
@@ -484,7 +485,7 @@ fn rehearse(
             report.fail(label, format!("复制失败: {error}"));
             continue;
         }
-        loader.push(vec![source.clone(), dest.clone()]);
+        loader.push(vec![source.clone(), entry.file.clone()]);
         files.push(json!({
             "source": source,
             "target": target,
@@ -507,8 +508,8 @@ fn rehearse(
             .map(|(selected, _)| {
                 selected
                     .iter()
-                    .filter_map(|(source, dest)| {
-                        Path::new(dest)
+                    .filter_map(|(source, entry)| {
+                        Path::new(&entry.file)
                             .file_name()
                             .and_then(|name| name.to_str())
                             .map(|name| (name.to_string(), source.clone()))

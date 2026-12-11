@@ -79,6 +79,24 @@ jobs:
 包的 `dytes.json` 需为每个平台声明 `platform-exports`，产物会上传到
 `<type>/<name>/<version>/<platform>/`。
 
+## 2.1 常见错误对照
+
+| 现象 / 报错 | 常见原因 | 处理 |
+| --- | --- | --- |
+| `无法推断版本` / `version is required` | 使用 `@main` 等非版本 ref，且未传 `version` | 固定 `@vX.Y.Z`，或显式传 `version: vX.Y.Z` |
+| `exports 文件存在: ... false` | 发布前没有构建产物，`dir` 下缺少 `exports` 源文件 | 在 Action 前增加构建步骤；确认 `dir` 指向包根 |
+| `当前平台导出` / `platform-exports 缺少 ...` | 清单未为当前 runner 平台声明 `platform-exports` | 按平台补清单，或每个平台单独 job |
+| `导出文件没有 .bin/.exe 产物` | 导出的产物后缀与 runner 平台不匹配 | 检查 `platform-exports` 后缀：Linux `.bin`、ARM64 `.arm`、Windows `.exe`、macOS `.app` |
+| `packages.json 更新失败` / `索引更新失败` | 凭证无写权限，或同版本重复发布 | 用 `--force` 重发，或先提升 `dytes.json.version` |
+| `SHA-256 不匹配` / `checksum` 不一致 | 产物在打包后被修改（含 CRLF 转换） | 重新构建并确认 `.gitattributes` 未改写文本产物 |
+| `dir` 下找不到 `dytes.json` | `dir` 相对 `GITHUB_WORKSPACE` 解析错误 | 使用相对仓库根的子目录，不要传绝对路径 |
+
+通用建议：
+
+- 发布前端到端跑一次 `command: check`，避免产物缺失到 publish 阶段才失败；
+- `dytes.json.version` 决定远端目录，应与 git tag 保持一致；
+- 一个 job 只发布一个平台，避免跨平台覆盖 `checksums` / 清单。
+
 ## 3. 凭证
 
 发布产物在构建时已内置官方 S3 凭据（端点 `https://s3.api.upyun.com`、桶

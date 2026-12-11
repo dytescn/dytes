@@ -91,7 +91,8 @@ pub fn run(args: PublishArgs) -> Result<()> {
         }
         let prefix = format!("{}/{}", package::remote_prefix(pkg_type), config.name);
         let base = platform::remote_base(&prefix, &config.version, platform_tag);
-        for (source, dest) in exports {
+        for (source, entry) in exports {
+            let dest = &entry.file;
             if dest.starts_with('/')
                 || dest.starts_with('\\')
                 || dest.split(['/', '\\']).any(|part| part == "..")

@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 const MIB: u64 = 1024 * 1024;
+const CHUNK: u64 = 4 * MIB;
 
 fn write_pattern(path: &Path, size: u64) {
     if let Some(parent) = path.parent() {
@@ -34,7 +35,7 @@ fn part_files(dir: &Path) -> Vec<String> {
 
 #[test]
 fn threshold_is_strictly_greater_than_ten_mib() {
-    assert_eq!(CHUNK_SIZE, MIB);
+    assert_eq!(CHUNK_SIZE, CHUNK);
     assert_eq!(SPLIT_THRESHOLD, 10 * MIB);
     assert!(!should_split(0));
     assert!(!should_split(10 * MIB));
@@ -70,7 +71,7 @@ fn split_skips_files_at_or_below_threshold() {
 }
 
 #[test]
-fn split_produces_one_mib_parts_in_order() {
+fn split_produces_four_mib_parts_in_order() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("data.bin");
     let parts_dir = temp.path().join("parts");
@@ -86,13 +87,13 @@ fn split_produces_one_mib_parts_in_order() {
         panic!("应发生拆分: {outcome:?}");
     };
     assert_eq!(*reported, size);
-    assert_eq!(parts.len(), 11);
+    assert_eq!(parts.len(), 3);
     assert_eq!(part_name("data.bin", 0, parts.len()), "data.bin.part-00000");
     assert_eq!(parts[0].file_name().unwrap(), "data.bin.part-00000");
-    assert_eq!(parts[10].file_name().unwrap(), "data.bin.part-00010");
+    assert_eq!(parts[2].file_name().unwrap(), "data.bin.part-00002");
 
     for (index, part) in parts.iter().enumerate() {
-        let expected = if index < 10 { MIB } else { 123 };
+        let expected = if index < 2 { CHUNK } else { size - 2 * CHUNK };
         assert_eq!(
             fs::metadata(part).unwrap().len(),
             expected,
@@ -157,7 +158,7 @@ fn find_parts_rejects_gaps_and_missing_parts() {
     split_file(&source, &parts_dir).unwrap();
 
     // 缺中间一片：序号不连续。
-    fs::remove_file(parts_dir.join("data.bin.part-00005")).unwrap();
+    fs::remove_file(parts_dir.join("data.bin.part-00001")).unwrap();
     assert!(find_parts(&parts_dir, "data.bin").is_err());
 
     // 全部删除：找不到切片。
@@ -176,16 +177,16 @@ fn split_cleans_stale_parts_from_previous_run() {
 
     write_pattern(&source, 13 * MIB);
     let first = split_file(&source, &parts_dir).unwrap();
-    assert_eq!(first.parts().len(), 13);
+    assert_eq!(first.parts().len(), 4);
 
-    // 源文件变小后重新拆分：旧的第 11、12 片必须被清理。
+    // 源文件变小后重新拆分：旧的多余切片必须被清理。
     write_pattern(&source, 10 * MIB + 100);
     let second = split_file(&source, &parts_dir).unwrap();
-    assert_eq!(second.parts().len(), 11);
+    assert_eq!(second.parts().len(), 3);
 
     let names = part_files(&parts_dir);
-    assert_eq!(names.len(), 11);
-    assert!(!names.iter().any(|name| name.ends_with("part-00011")));
+    assert_eq!(names.len(), 3);
+    assert!(!names.iter().any(|name| name.ends_with("part-00003")));
 
     let merged = temp.path().join("merged.bin");
     merge_file(&parts_dir, "data.bin", &merged, Some(10 * MIB + 100)).unwrap();
@@ -200,9 +201,14 @@ fn split_file_chunks_ignores_threshold() {
     write_pattern(&source, MIB + 7);
 
     let parts = split_file_chunks(&source, &parts_dir).unwrap();
-    assert_eq!(parts.len(), 2);
-    assert_eq!(fs::metadata(&parts[0]).unwrap().len(), MIB);
-    assert_eq!(fs::metadata(&parts[1]).unwrap().len(), 7);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(fs::metadata(&parts[0]).unwrap().len(), MIB + 7);
+
+    // 小于 4 MiB 的文件仍作为 1 片；1 字节文件也一样。
+    write_pattern(&source, 1);
+    let single = split_file_chunks(&source, &parts_dir).unwrap();
+    assert_eq!(single.len(), 1);
+    assert_eq!(fs::metadata(&single[0]).unwrap().len(), 1);
 
     // 空文件切成 0 片。
     let empty = temp.path().join("empty.bin");

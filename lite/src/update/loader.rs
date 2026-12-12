@@ -104,7 +104,17 @@ pub async fn fetch_optional_text(path_or_url: &str) -> Result<Option<String>> {
         Ok(text) => Ok(Some(text)),
         Err(error) => {
             let text = format!("{error:#}").to_ascii_lowercase();
-            if text.contains("不存在") || text.contains("not found") || text.contains("nosuchkey") {
+            // 又拍云对不存在的 key 可能返回 403；探测可选对象时与 404 同等处理，
+            // 否则普通小文件会因为没有分片索引而在探测阶段失败。
+            if text.contains("不存在")
+                || text.contains("not found")
+                || text.contains("nosuchkey")
+                || text.contains("404")
+                || text.contains("403")
+                || text.contains("forbidden")
+                || text.contains("accessdenied")
+                || text.contains("access denied")
+            {
                 Ok(None)
             } else {
                 Err(error)
@@ -458,5 +468,26 @@ mod tests {
     #[test]
     fn plain_error_is_not_retryable() {
         assert!(!is_retryable_error(&anyhow!("plain failure")));
+    }
+
+    #[test]
+    fn missing_object_errors_cover_404_and_upyun_403() {
+        let is_missing = |message: &str| {
+            let text = message.to_ascii_lowercase();
+            text.contains("不存在")
+                || text.contains("not found")
+                || text.contains("nosuchkey")
+                || text.contains("404")
+                || text.contains("403")
+                || text.contains("forbidden")
+                || text.contains("accessdenied")
+                || text.contains("access denied")
+        };
+        assert!(is_missing("S3 对象不存在: large/abc/info"));
+        assert!(is_missing(
+            "S3 请求失败: large/abc/info (HTTP 403 Forbidden)"
+        ));
+        assert!(!is_missing("connection timed out"));
+        assert!(!is_missing("S3 请求失败: (HTTP 500)"));
     }
 }

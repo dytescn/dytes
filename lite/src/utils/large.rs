@@ -1,7 +1,7 @@
-//! 大文件切片工具：按 1 MiB 拆分为有序切片。
+//! 文件切片工具：按 4 MiB 拆分为有序切片。
 //!
-//! [`split_file`] 提供 10 MiB 阈值的便捷入口；发布端使用不判断阈值的
-//! [`split_file_chunks`]（是否切片由 `publish/dytes.rs` 的 30 MiB 阈值决定）。
+//! [`split_file`] 提供 10 MiB 阈值的便捷入口；发布端对所有导出文件使用
+//! 不判断阈值的 [`split_file_chunks`]：小于 4 MiB 的文件只有 1 片。
 //!
 //! 切片文件名固定为 `<原文件名>.part-<序号>`，序号从 0 开始、零填充，
 //! 字典序与读取顺序一致。`merge` 模块按同一约定查找并合并切片。
@@ -14,8 +14,8 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// 单个切片大小：1 MiB。
-pub const CHUNK_SIZE: u64 = 1024 * 1024;
+/// 单个切片大小：4 MiB。
+pub const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 
 /// 拆分阈值：文件大小严格大于该值才拆分（10 MiB）。
 pub const SPLIT_THRESHOLD: u64 = 10 * 1024 * 1024;
@@ -71,7 +71,7 @@ pub fn part_name(file_name: &str, index: usize, total: usize) -> String {
     format!("{file_name}{PART_INFIX}{index:0width$}")
 }
 
-/// 按 1 MiB 拆分文件到 `output_dir`。
+/// 按 4 MiB 拆分文件到 `output_dir`。
 ///
 /// - 不大于 10 MiB 时返回 [`SplitOutcome::Unchanged`]，不产生切片；
 /// - 拆分前清理同名的旧切片；
@@ -100,7 +100,7 @@ pub fn split_file(path: &Path, output_dir: &Path) -> Result<SplitOutcome> {
     Ok(SplitOutcome::Split { parts, size })
 }
 
-/// 不判断阈值，直接按 1 MiB 拆分，返回按顺序排列的切片路径。
+/// 不判断阈值，直接按 4 MiB 拆分，返回按顺序排列的切片路径。
 ///
 /// 空文件返回空列表；适用于调用方已经明确需要切片的场景。
 pub fn split_file_chunks(path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>> {

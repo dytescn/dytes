@@ -1,12 +1,16 @@
 # 需求：大文件分片上传与内容寻址去重
 
-**状态**：已实现（0.2.34 起）
+**状态**：已实现（0.2.34 起）；2026-12-12 起调整为全文件切片
 **提出日期**：2026-12-03
 **关联**：[dytes.md](../dytes.md)（包模型与清单）、[publish.md](../commands/publish.md)（发布流程）、[update.md](../commands/update.md)（更新与下载）、[../issues.md](../issues.md)（S3 读写与索引问题）
 
 > 实现差异：分片描述对象为 `large/<sha256>/info`（下文 `manifest.json` 均指它）；
-> 清单不新增 `large-files`，改为导出条目携带 `{ "file": ..., "sha256": ... }`；
-> 发布阈值为 30 MiB，超过即分片。
+> 清单不新增 `large-files`，改为导出条目携带 `{ "file": ..., "sha256": ... }`。
+>
+> **2026-12-12 调整**：不再按文件大小区分，所有导出文件都走内容寻址切片；
+> 分片大小改为 **4 MiB**。小于 4 MiB 的文件只有 1 片，空文件为 0 片。
+> 下文 §4 D3、§5、§14 中 30 MiB / 1 MiB 的表述为初版设计记录，
+> 当前实现以本段与 §5.1 为准。
 
 ## 1. 背景
 
@@ -45,8 +49,8 @@
 
 ### 2.2 非目标
 
-- 不再按文件类型区分上传方式：实现中超过 30 MiB 的导出文件（含可执行文件、
-  库文件）一律分片，下载端重组后仍校验完整 SHA-256；
+- 不再按文件类型或大小区分上传方式：实现中所有导出文件（含可执行文件、
+  库文件）一律按 4 MiB 分片，下载端重组后仍校验完整 SHA-256；
 - 不做 S3 分片对象的历史清理 / GC（本期只新增，不删除旧分片）；
 - 不做跨账号 / 跨 bucket 的去重；
 - 不做分片级并发上传（本期顺序上传，后续可优化）；
@@ -57,7 +61,7 @@
 
 | 术语 | 含义 |
 | --- | --- |
-| 大文件 | 大小**严格大于** 30 MiB，且扩展名不在排除黑名单中的导出文件 |
+| 导出文件 | 所有导出文件都按 4 MiB 切片；小于 4 MiB 只有 1 片，空文件 0 片 |
 | 分片 | 大文件按 `CHUNK_SIZE` 切出的连续字节段，序号从 `0` 开始 |
 | 文件 SHA-256 | 对整个文件内容计算的 SHA-256；分片场景按重组后的文件计算，普通 `checksums` 当前也是全量 |
 | 分片描述 | `manifest.json` / `large-files` 中的记录，包含 sha、大小、分片大小、分片数 |
@@ -71,33 +75,33 @@
 | --- | --- | --- |
 | D1 | 发布端与下载端是否一起实现 | **一起实现**；只改发布端会导致线上包无法安装 |
 | D2 | 分片远程布局 | `large/<文件sha256>/<分片序号>` |
-| D3 | 阈值与分片大小 | 阈值 **30 MiB**；每片 **1 MiB** |
+| D3 | 阈值与分片大小 | 不再设阈值（所有文件切片）；每片 **4 MiB** |
 | D4 | 排除规则 | 扩展名黑名单；**无扩展名视为可执行文件**，不参与分片 |
 | D5 | 分片序号 | 从 `0` 开始，十进制，不补零（如 `0`、`1`、`10`） |
 | D6 | 完成标记 | 全部分片上传成功后，最后上传 `large/<sha256>/manifest.json` |
 
-> 注意：D3 的 1 MiB 是本期固定值。分片路径不含分片大小，修改 `CHUNK_SIZE`
-> 会改变同一 sha 的分片边界，属于不兼容变更，必须按 §11.3 处理。
+> 注意：分片路径不含分片大小。2026-12-12 已从 1 MiB 调整为 4 MiB；下载端
+> 只依赖 `info.chunks` 逐片重组，因此旧的 1 MiB 分片仍可下载。同一 sha 的
+> `info` 已存在时发布会直接复用旧分片，不上传新边界。
 
 ## 5. 判定规则
 
-### 5.1 阈值
+### 5.1 阈值与分片大小（2026-12-12 调整）
 
 ```text
-LARGE_FILE_THRESHOLD = 30 * 1024 * 1024 = 31_457_280 字节
-CHUNK_SIZE           = 1 * 1024 * 1024  = 1_048_576 字节
+CHUNK_SIZE = 4 * 1024 * 1024 = 4_194_304 字节
 ```
 
-- `size > LARGE_FILE_THRESHOLD` 才进入分片；
-- `size == 30 MiB` 仍按普通文件上传；
-- 空文件、小文件不进入分片。
+- 不再设发布阈值：所有导出文件都进入内容寻址切片；
+- `size > 4 MiB` 时切成多片；
+- `0 < size <= 4 MiB` 时只有 1 片；
+- 空文件 0 片，`info` 为 `{"chunks": 0, "size": 0}`，下载端直接创建空文件；
+- 旧包中按 1 MiB 切好的分片仍可下载：下载端按 `info.chunks` 逐片重组，
+  不依赖分片大小。
 
-### 5.2 排除规则
+### 5.2 排除规则（2026-12-12 调整）
 
-满足以下任一条件时不参与分片，仍按普通文件上传：
-
-1. 扩展名在默认黑名单中（不区分大小写）；
-2. 没有扩展名（按可执行文件处理）。
+所有导出文件都参与切片，不再按扩展名或“无扩展名”排除。
 
 默认黑名单：
 
@@ -111,8 +115,9 @@ CHUNK_SIZE           = 1 * 1024 * 1024  = 1_048_576 字节
 
 | 文件名 | 大小 | 是否分片 | 原因 |
 | --- | --- | --- | --- |
-| `scene.dat` | 31 MiB | 是 | 超过阈值且扩展名不在黑名单 |
-| `scene.dat` | 30 MiB | 否 | 未超过阈值 |
+| `scene.dat` | 31 MiB | 是 | 8 片（4 MiB/片） |
+| `scene.dat` | 30 MiB | 是 | 8 片（最后一片 2 MiB） |
+| `scene.dat` | 2 MiB | 是 | 1 片 |
 | `dytes.exe` | 80 MiB | 否 | `exe` 在排除名单 |
 | `dytes` | 80 MiB | 否 | 无扩展名，按可执行文件 |
 | `libinfo.dll` | 80 MiB | 否 | 库文件 |
@@ -146,7 +151,7 @@ large/abc.../30
 large/abc.../manifest.json
 ```
 
-- 分片序号 `0..chunks-1`，每片 `1 MiB`；最后一片可能小于 `1 MiB`；
+- 分片序号 `0..chunks-1`，每片 `4 MiB`；最后一片可能小于 `4 MiB`；
 - 分片对象路径不含原文件名、包名、版本、平台；同一内容跨包 / 跨版本天然复用；
 - `manifest.json` 内容与 `dytes.json` 中同一条 `large-files` 记录一致：
 
@@ -154,8 +159,8 @@ large/abc.../manifest.json
 {
   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "size": 32505857,
-  "chunk-size": 1048576,
-  "chunks": 31
+  "chunk-size": 4194304,
+  "chunks": 8
 }
 ```
 
@@ -192,8 +197,8 @@ large/abc.../manifest.json
     "windows/scene.dat": {
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "size": 32505857,
-      "chunk-size": 1048576,
-      "chunks": 31
+      "chunk-size": 4194304,
+      "chunks": 8
     }
   }
 }
@@ -205,7 +210,7 @@ large/abc.../manifest.json
 | --- | --- | --- | --- |
 | `sha256` | string | 是 | 64 位小写十六进制完整 SHA-256 |
 | `size` | number | 是 | 文件总字节数 |
-| `chunk-size` | number | 是 | 分片大小，本期固定 `1048576` |
+| `chunk-size` | number | 是 | 分片大小，当前固定 `4194304` |
 | `chunks` | number | 是 | 分片数量，`ceil(size / chunk-size)` |
 
 ### 7.3 键规则
@@ -242,7 +247,7 @@ large/abc.../manifest.json
 
 ```text
   ./dist/scene.dat -> models/scene_pack/1.2.0/windows/scene.dat
-    分片: sha256=0123...cdef chunks=31 chunk-size=1048576
+    分片: sha256=0123...cdef chunks=8 chunk-size=4194304
 ```
 
 `--json` 输出新增 `large` 字段：
@@ -256,8 +261,8 @@ large/abc.../manifest.json
   "large": {
     "sha256": "0123...cdef",
     "size": 32505857,
-    "chunk-size": 1048576,
-    "chunks": 31
+    "chunk-size": 4194304,
+    "chunks": 8
   }
 }
 ```
@@ -358,7 +363,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 | 分片内容损坏 | 分片长度不符或最终 SHA-256 不符，删除 `.part` 并报错 |
 | 本地文件发布中被修改 | 以发布开始时计算的 sha 为准；若读取分片时长度/内容异常，发布失败 |
 | `manifest.json` 存在但分片被外部删除 | 发布端会跳过去重；下载端失败。本期接受该风险，见 §19.1 |
-| 同一 sha 被不同分片大小引用 | 本期固定 1 MiB；变更分片大小必须走 §11.3 |
+| 同一 sha 被不同分片大小引用 | 当前固定 4 MiB；旧 1 MiB 分片按 `info.chunks` 仍可下载 |
 
 ## 11. 兼容性
 
@@ -391,7 +396,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 
 - 路径加入版本：`large/v2/<sha256>/<index>`；
 - 或路径加入分片大小：`large/<sha256>/<chunk-size>/<index>`；
-- 或永久保持 1 MiB，仅在兼容层同时支持新旧大小。
+- 或保持当前分片大小不变；下载端只依赖 `info.chunks`，旧分片无需迁移。
 
 ### 11.4 多平台
 
@@ -420,8 +425,10 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 
 | 场景 | 期望行为 |
 | --- | --- |
-| 文件正好 30 MiB | 普通上传 |
-| 文件 30 MiB + 1 字节 | 分片，31 片，最后一片 1 字节 |
+| 文件正好 30 MiB | 切片，8 片 |
+| 文件 30 MiB + 1 字节 | 切片，8 片，最后一片 1 字节 |
+| 文件小于 4 MiB | 切片，1 片 |
+| 空文件 | `info` 为 0 片，下载端创建空文件 |
 | 无扩展名大文件 | 普通上传（按可执行文件） |
 | `.exe` / `.dll` 大文件 | 普通上传 |
 | 两个不同文件名、内容相同 | 同一 sha，分片只上传一次；两个 `large-files` 条目指向同一 sha |
@@ -439,8 +446,8 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 
 | 名称 | 值 | 说明 |
 | --- | --- | --- |
-| `LARGE_FILE_THRESHOLD` | `30 * 1024 * 1024` | 超过才分片 |
-| `CHUNK_SIZE` | `1024 * 1024` | 每片字节数 |
+| `LARGE_FILE_THRESHOLD` | 已取消 | 所有导出文件都切片 |
+| `CHUNK_SIZE` | `4 * 1024 * 1024` | 每片字节数 |
 | `LARGE_ROOT` | `large` | 分片根目录 |
 | `DESCRIPTOR_NAME` | `manifest.json` | 分片描述文件名 |
 
@@ -486,7 +493,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 
 联网部分（本地 S3 模拟或 `#[ignore]` live 测试）：
 
-- 发布 31 MiB 普通文件：生成 `large/<sha>/0..30` 与 `manifest.json`，不生成普通对象；
+- 发布 31 MiB 文件：生成 `large/<sha>/0..7` 与 `info`，不生成普通对象；
 - 重复发布：第二次不再上传分片；
 - 修改 1 字节：生成新 sha 目录；
 - 下载：分片重组后与源文件逐字节一致；
@@ -534,7 +541,7 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 | --- | --- | --- |
 | 旧客户端无法下载分片包 | 安装失败 | 先发客户端；发布说明标注最低版本 |
 | `manifest.json` 是弱完成标记 | 分片被外部删除时发布端仍跳过 | 下载端完整校验；后续可增加逐片校验或 `complete` 标记 |
-| 1 MiB 分片产生大量小对象 | 列举 / 运维成本上升 | 分片按 sha 聚合；后续可调整分片大小（需兼容方案） |
+| 4 MiB 分片仍会产生较多对象 | 列举 / 运维成本上升 | 分片按 sha 聚合；后续可继续调整分片大小（需兼容方案） |
 | 分片只增不删 | 存储持续增长 | 后续做引用计数 / GC |
 | `.bin` 模型权重不分片 | 大模型仍重复上传 | 后续支持清单级排除规则覆盖 |
 
@@ -553,6 +560,6 @@ download_export(dest_filename, remote_filename, s3_path, output_dir, large_files
 | --- | --- | --- |
 | Q1 | 是否需要 CLI 参数关闭分片 | 本期不需要；如需灰度，用发布端版本控制 |
 | Q2 | 是否为旧客户端保留整文件副本 | 不做，避免重复存储；先升级客户端 |
-| Q3 | 分片大小是否可配置 | 本期固定 1 MiB |
+| Q3 | 分片大小是否可配置 | 当前固定 4 MiB |
 | Q4 | 何时清理无引用分片 | 单独立项，本期不清理 |
 | Q5 | `.bin` 模型权重是否例外 | 本期遵守已确认规则，不例外 |

@@ -133,13 +133,8 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 
-        // Lite 产物的 S3 文件名与本地入口名不同：下载后改成标准入口名。
-        let downloaded_path = Path::new(&app_dir).join(s3_filename);
-        if downloaded_path != Path::new(&dest_path) {
-            let _ = fs::remove_file(&dest_path);
-            fs::rename(&downloaded_path, &dest_path)
-                .with_context(|| format!("重命名 {} 失败", downloaded_path.display()))?;
-        }
+        // download_export 已按 dest_filename 落盘；Lite 的 `dytes-lite.exe`
+        // 会在下载成功后直接写成本地入口名，无需再次重命名。
 
         verify_download(
             std::path::Path::new(&dest_path),

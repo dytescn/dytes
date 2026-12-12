@@ -85,13 +85,13 @@ tests/             集成测试
   （`sys` → `libary/`，`core` → 应用根，`web` → `web/<name>/`）。
   例如 `sys` 包写 `"info_lib.dll"` 会装到 `libary/info_lib.dll`；写成
   `"libary/info_lib.dll"` 会得到 `libary/libary/info_lib.dll`；
-- 大于 30 MiB 的导出文件在发布时按 1 MiB 切片，上传到
+- 所有导出文件在发布时都按 4 MiB 切片，上传到
   `large/<sha256>/<五位序号>`，全部分片成功后上传 `large/<sha256>/info`
-  （JSON：`{"chunks": N, "size": S}`），不再上传原文件；`info` 已存在时视为
-  内容已发布，跳过上传；
+  （JSON：`{"chunks": N, "size": S}`），不再上传原文件；小于 4 MiB 的文件
+  只有 1 片，空文件为 0 片；`info` 已存在时视为内容已发布，跳过上传；
 - 下载时若清单条目带 `sha256`，先探测 `large/<sha256>/info`：存在则下载分片、
   本地合并并校验完整 SHA-256；不存在则按普通文件下载；
-- `checksums` 继续记录普通产物的完整 SHA-256，兼容既有校验逻辑。
+- `checksums` 继续记录所有导出文件的完整 SHA-256，兼容既有校验逻辑。
 
 ### 3.3 锁文件 `dytes.lock`
 

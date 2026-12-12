@@ -117,14 +117,33 @@ pub async fn fetch_optional_text(path_or_url: &str) -> Result<Option<String>> {
             Ok(Some(text))
         }
         Err(error) => {
-            let text = format!("{error}").to_ascii_lowercase();
-            if text.contains("nosuchkey") || text.contains("404") || text.contains("not found") {
+            let text = format!("{error}");
+            if is_missing_object_error(&text) {
                 Ok(None)
             } else {
                 Err(anyhow!("S3 对象读取失败: {}: {}", path_or_url, error))
             }
         }
     }
+}
+
+/// 判断错误是否表示“对象不存在”。
+///
+/// S3 标准返回 404 / NoSuchKey；又拍云对不存在的 key 可能返回 403
+/// （见 `publish/dytes.rs` 对 packages.json 的同类处理）。探测可选对象
+/// （`large/<sha256>/info`）时必须把这两种都当作不存在，否则普通小文件
+/// 会因为没有分片索引而在探测阶段失败。真正的权限问题会在随后的普通
+/// 下载中再次暴露。
+fn is_missing_object_error(message: &str) -> bool {
+    let text = message.to_ascii_lowercase();
+    text.contains("nosuchkey")
+        || text.contains("not found")
+        || text.contains("notfound")
+        || text.contains("404")
+        || text.contains("403")
+        || text.contains("forbidden")
+        || text.contains("accessdenied")
+        || text.contains("access denied")
 }
 
 async fn fetch_s3_text(object_name: &str) -> Result<String> {    let client = s3::client().await;
@@ -554,5 +573,17 @@ mod tests {
     #[test]
     fn plain_error_is_not_retryable() {
         assert!(!is_retryable_error(&anyhow!("plain failure")));
+    }
+
+    #[test]
+    fn missing_object_errors_cover_404_and_upyun_403() {
+        assert!(is_missing_object_error("NoSuchKey: 对象不存在"));
+        assert!(is_missing_object_error("404 Not Found"));
+        assert!(is_missing_object_error(
+            "S3 请求失败: large/abc/info (HTTP 403 Forbidden)"
+        ));
+        assert!(is_missing_object_error("<Code>AccessDenied</Code>"));
+        assert!(!is_missing_object_error("connection timed out"));
+        assert!(!is_missing_object_error("service error (HTTP 500)"));
     }
 }

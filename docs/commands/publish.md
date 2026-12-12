@@ -35,12 +35,12 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
    - 否则使用当前平台的 `platform-exports`，未配置时回退 `exports`。
 3. 生成上传计划：
    - 源文件、远程路径、是否存在、SHA-256 摘要；
-   - 大文件额外生成切片计划（超过 30 MiB，见 §8）；
+   - 每个导出文件生成内容寻址切片计划（4 MiB/片，见 §8）；
    - 拒绝绝对路径、盘符与包含 `..` 的导出目标。
 4. `--dry-run`：打印计划；有缺失文件时返回 `3`。
 5. 正式发布：
    - 确保 `uuid`：缺失时生成并写回 `dytes.json`；
-   - 上传普通产物；超过 30 MiB 的导出文件只上传 1 MiB 切片与 `info`（见 §8）；
+   - 上传导出文件的 4 MiB 切片与 `info`（见 §8）；
    - 上传版本化清单与 `dytes.json`；
    - 合并 `checksums` 与导出条目的 `sha256`（按平台前缀）；
    - 最后更新 `<type>/packages.json`。
@@ -52,7 +52,7 @@ dytes publish [--dir <path>] [--config <path>] [--dry-run]
 <prefix>/<name>/<version>/[<platform>/]<file>
 <prefix>/<name>/<version>/[<platform>/]dytes.json
 <type>/packages.json
-large/<sha256>/<五位序号>     # 大文件切片，与包名 / 版本无关
+large/<sha256>/<五位序号>     # 文件切片（4 MiB/片），与包名 / 版本无关
 large/<sha256>/info           # {"chunks": N, "size": S}，最后上传
 ```
 
@@ -63,7 +63,7 @@ large/<sha256>/info           # {"chunks": N, "size": S}，最后上传
 x86_64 Linux `.so`、`arm` `.alib`、macOS `.dylib`。所有 dytes 管理的 ARM
 动态库统一以 `.alib` 结尾（例如 `info_lib.alib`）。
 
-大文件（>30 MiB）上传到内容寻址分片路径，见 §8。详细方案与清单字段见
+所有导出文件都上传到内容寻址分片路径（小于 4 MiB 只有 1 片，空文件 0 片），见 §8。详细方案与清单字段见
 [../requirements/large-file-chunks.md](../requirements/large-file-chunks.md)。
 
 ## 5. 输出
@@ -120,9 +120,9 @@ UUID: 8b2cd615-...
 - 凭证只从配置 / 环境读取，日志脱敏；
 - S3 只可写不可读时的索引处理见 [../issues.md](../issues.md) I-01。
 
-## 8. 大文件分片
+## 8. 内容寻址切片
 
-发布时，大于 **30 MiB** 的导出文件按 **1 MiB** 切片上传到内容寻址路径：
+发布时，所有导出文件都按 **4 MiB** 切片上传到内容寻址路径（不再按文件大小区分）：
 
 ```text
 large/<完整 sha256>/00000
@@ -137,7 +137,8 @@ large/<完整 sha256>/info      # JSON：{"chunks": N, "size": S}，最后上传
 - 清单 `platform-exports` / `exports` 的条目写入
   `{ "file": ..., "sha256": ... }`，并回填本地 `dytes.json`；
 - 下载端按 `sha256` 探测 `info`，分片下载后合并并校验完整 SHA-256；
-- 未超过 30 MiB 的文件仍按普通文件上传。
+- 小于 4 MiB 的文件只有 1 片；空文件为 0 片（下载端直接创建空文件）；
+- 分片路径不含分片大小，下载端只依赖 `info` 的分片数逐片下载、合并后校验完整 SHA-256，旧 1 MiB 分片仍可下载。
 
 更完整的背景与取舍见
 [../requirements/large-file-chunks.md](../requirements/large-file-chunks.md)。
@@ -154,7 +155,7 @@ large/<完整 sha256>/info      # JSON：{"chunks": N, "size": S}，最后上传
 - 无 `platform-exports` 的共用导出：checksums 键不带平台前缀，并清理历史
   `<platform>/<file>` 旧键；
 - 上传对象按扩展名设置 `Content-Type`（css / json / html / js / 字体等）；
-- 大文件分片计划、排除规则、重复发布去重（见需求文档）。
+- 全文件切片计划、重复发布去重（见需求文档）。
 
 对应测试文件：`tests/cli_publish.rs`、`tests/mime.rs`、
 `tests/publish_checksum.rs`；`src/publish/dytes.rs`、`src/publish/loader.rs`

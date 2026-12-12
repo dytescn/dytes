@@ -10,9 +10,6 @@ use std::fs;
 use std::path::Path;
 use uuid::Uuid;
 
-/// 发布时超过该大小的文件改为内容寻址切片（30 MiB）。
-const LARGE_FILE_THRESHOLD: u64 = 30 * 1024 * 1024;
-
 /// 根据 type 获取对应的远程路径前缀
 fn get_remote_prefix(pkg_type: &str, name: &str) -> String {
     match pkg_type {
@@ -282,8 +279,9 @@ fn update_manifest_exports(
     Ok(changed)
 }
 
-/// 上传大文件切片到 `large/<sha256>/<序号>`，全部成功后写 `info`。
+/// 上传文件切片到 `large/<sha256>/<序号>`，全部成功后写 `info`。
 ///
+/// 所有导出文件都走该入口：小于 4 MiB 的文件只有 1 片，空文件 0 片。
 /// 切片与 `info` 都上传完成后，才认为该内容已发布；`info` 是下载端的索引。
 fn upload_large_file(path: &Path, sha256: &str, size: u64, bucket: &str) -> Result<()> {
     let temp_dir =
@@ -473,36 +471,30 @@ pub fn publish_with_options(
 
             // 处理远程文件名
             let remote_name_clean = remote_name.trim_start_matches("./");
-            let object_name = format!("{}{}", base_path, remote_name_clean);
 
             let checksum = digest_file(&full_local_path)
                 .with_context(|| format!("计算校验失败: {}", full_local_path.display()))?;
             println!("   校验: SHA-256 {}", checksum.sha256);
+            println!(
+                "   上传: {} -> large/{}/<序号>",
+                full_local_path.display(),
+                checksum.sha256
+            );
 
-            if checksum.size > LARGE_FILE_THRESHOLD {
-                // 大文件走内容寻址切片，不再上传原始文件。
-                let info_key = format!("large/{}/info", checksum.sha256);
-                let exists = match object_exists(bucket, &info_key) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        println!("   检查分片信息失败，继续上传: {}", error);
-                        false
-                    }
-                };
-                if exists {
-                    println!("   分片已存在，跳过上传: {}", info_key);
-                } else {
-                    upload_large_file(&full_local_path, &checksum.sha256, checksum.size, bucket)
-                        .with_context(|| {
-                            format!("分片上传失败: {}", full_local_path.display())
-                        })?;
+            // 所有导出文件统一走内容寻址切片；小于 4 MiB 的文件只有 1 片。
+            let info_key = format!("large/{}/info", checksum.sha256);
+            let exists = match object_exists(bucket, &info_key) {
+                Ok(value) => value,
+                Err(error) => {
+                    println!("   检查分片信息失败，继续上传: {}", error);
+                    false
                 }
+            };
+            if exists {
+                println!("   分片已存在，跳过上传: {}", info_key);
             } else {
-                println!("  上传: {} -> {}", full_local_path.display(), object_name);
-                if !upload_file(full_local_path.to_str().unwrap(), bucket, &object_name) {
-                    fail_count += 1;
-                    continue;
-                }
+                upload_large_file(&full_local_path, &checksum.sha256, checksum.size, bucket)
+                    .with_context(|| format!("分片上传失败: {}", full_local_path.display()))?;
             }
 
             success_count += 1;

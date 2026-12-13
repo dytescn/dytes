@@ -79,12 +79,15 @@ pub async fn update_model_info(name: String, declared_version: String) -> Result
             anyhow::bail!("不支持的导出路径（只允许文件名）: {}", dest_filename);
         }
         let s3_file = format!("{}{}", base_path, dest_filename);
+        let sha256 = entry.sha256().ok_or_else(|| {
+            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
+        })?;
         println!("  下载: {} -> {}/{}", s3_file, model_dir, dest_filename);
         if let Err(error) = crate::update::large_download::download_export(
             &s3_file,
             &model_dir,
             dest_filename,
-            entry.sha256(),
+            sha256,
         )
         .await
         {

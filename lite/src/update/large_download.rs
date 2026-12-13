@@ -47,31 +47,31 @@ pub async fn fetch_info(sha256: &str) -> Result<Option<LargeInfo>> {
     Ok(Some(info))
 }
 
-/// 下载一个导出文件。
+/// 下载一个带 `sha256` 的导出文件。
 ///
-/// - `sha256` 存在且远端有 `info`：下载全部分片，合并到
-///   `dest_dir/dest_filename`，校验 SHA-256 与总大小；
-/// - 否则：按普通文件下载，并在下载成功后移动到 `dest_dir/dest_filename`。
-///
-/// 普通文件不能沿用远端 basename：清单里的导出目标可能带子目录（I-23），
-/// 也可能与远端对象名不同（如 sys 旧布局的扩展名替换、Lite 的 `dytes-lite.exe`）。
-/// 统一按 `dest_filename` 落盘，保证下载路径与调用方的校验路径一致。
+/// 只接受内容寻址分片：`info` 不存在时直接报错，不再回退旧普通路径。
+/// self-update / Lite 这类没有清单 `sha256` 的固定产物使用 [`download_plain`]。
 pub async fn download_export(
     remote_path: &str,
     dest_dir: &str,
     dest_filename: &str,
-    sha256: Option<&str>,
+    sha256: &str,
 ) -> Result<()> {
-    if let Some(sha256) = sha256 {
-        if let Some(info) = fetch_info(sha256).await? {
-            return download_large(sha256, &info, dest_dir, dest_filename).await;
-        }
-    }
-    download_plain(remote_path, dest_dir, dest_filename).await
+    let info = fetch_info(sha256).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "无法下载 {}：分片索引不存在（{}）",
+            remote_path,
+            info_path(sha256)
+        )
+    })?;
+    download_large(sha256, &info, dest_dir, dest_filename).await
 }
 
-/// 普通文件下载：先落到远端 basename，再移动到清单目标名。
-async fn download_plain(remote_path: &str, dest_dir: &str, dest_filename: &str) -> Result<()> {
+/// 普通文件下载（无内容寻址索引）。
+///
+/// 仅用于 self-update / Lite 固定产物：它们使用独立的 `.sha256` 文件校验，
+/// 不进入清单的 `large/` 分片索引。清单导出必须走 [`download_export`]。
+pub async fn download_plain(remote_path: &str, dest_dir: &str, dest_filename: &str) -> Result<()> {
     if !download_file(remote_path, dest_dir).await {
         bail!("下载 {} 失败", remote_path);
     }

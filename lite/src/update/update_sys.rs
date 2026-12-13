@@ -182,19 +182,17 @@ pub async fn update_sys_info(
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256);
+        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+            anyhow::anyhow!(
+                "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
+                dest_filename
+            )
+        })?;
         if entry.sha256().is_none() {
-            if sha256.is_some() {
-                println!(
-                    "  清单条目缺少 sha256，已从 checksums 回退: {}",
-                    dest_filename
-                );
-            } else {
-                println!(
-                    "  警告: 清单缺少 {} 的 sha256 与校验值，回退普通路径下载（旧包兼容）",
-                    dest_filename
-                );
-            }
+            println!(
+                "  清单条目缺少 sha256，已从 checksums 回退: {}",
+                dest_filename
+            );
         }
 
         // 下载文件到目标目录（有 sha256 时走内容寻址分片）

@@ -101,15 +101,15 @@ pub async fn update_webs_info(
             .to_str()
             .context("Web 目录不是有效 UTF-8")?;
 
+        let sha256 = entry.sha256().ok_or_else(|| {
+            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
+        })?;
+
         println!("  下载: {} -> {}", s3_path, target.path.display());
 
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            dest_dir,
-            &target.name,
-            entry.sha256(),
-        )
-        .await
+        if let Err(error) =
+            crate::update::large_download::download_export(&s3_path, dest_dir, &target.name, sha256)
+                .await
         {
             anyhow::bail!("下载 Web 资源 {} 失败: {error:#}", dest_filename);
         }
@@ -129,17 +129,14 @@ pub async fn update_webs_info(
         // init 脚本通常也在 exports 中，发布后只保留 large/<sha>；
         // 清单条目没有独立 sha256 时从 checksums 回退。
         let sha256 = crate::utils::checksum::find_checksum(init_path, &remote_app_info.checksums)
-            .map(|checksum| checksum.sha256.as_str());
+            .map(|checksum| checksum.sha256.as_str())
+            .ok_or_else(|| anyhow::anyhow!("init 脚本缺少 sha256: {}", init_path))?;
 
         println!("  下载初始化脚本: {} -> {}", s3_path, target.path.display());
 
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            dest_dir,
-            &target.name,
-            sha256,
-        )
-        .await
+        if let Err(error) =
+            crate::update::large_download::download_export(&s3_path, dest_dir, &target.name, sha256)
+                .await
         {
             anyhow::bail!("下载初始化脚本 {} 失败: {error:#}", init_script);
         }

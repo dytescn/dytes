@@ -25,7 +25,7 @@ fn export_files<'a>(
     name: &str,
     platform: &str,
     exports: &'a std::collections::HashMap<String, ExportEntry>,
-) -> Vec<ExportFile<'a>> {
+) -> Result<Vec<ExportFile<'a>>> {
     if crate::IS_LITE
         && name == "dytes"
         && crate::utils::platform::normalize_platform(platform) == "windows"
@@ -34,20 +34,25 @@ fn export_files<'a>(
             .values()
             .find(|entry| entry.file.to_ascii_lowercase().ends_with(".exe"))
         {
-            return vec![ExportFile {
+            return Ok(vec![ExportFile {
                 s3_name: "dytes-lite.exe".to_string(),
                 dest_name: &entry.file,
                 // Lite 产物不进入 `large/` 索引，按普通文件下载。
                 sha256: None,
-            }];
+            }]);
         }
     }
     exports
         .values()
-        .map(|entry| ExportFile {
-            s3_name: entry.file.clone(),
-            dest_name: &entry.file,
-            sha256: entry.sha256(),
+        .map(|entry| {
+            let sha256 = entry.sha256().ok_or_else(|| {
+                anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", entry.file)
+            })?;
+            Ok(ExportFile {
+                s3_name: entry.file.clone(),
+                dest_name: &entry.file,
+                sha256: Some(sha256),
+            })
         })
         .collect()
 }
@@ -82,7 +87,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     println!("  导出文件: {:?}", exports);
 
     // Lite 构建更新 dytes 自身时改用 Lite 产物，避免被完整版覆盖。
-    let files = export_files(&name, &platform, exports);
+    let files = export_files(&name, &platform, exports)?;
     if crate::IS_LITE && name == "dytes" {
         println!("  Lite 构建：使用产物 {:?}", files);
     }
@@ -122,14 +127,22 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         println!("  下载: {} -> {}", s3_path, dest_path);
 
         // 大文件走分片下载 + 合并；Lite 产物没有分片索引，按普通文件下载。
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            &app_dir,
-            dest_filename,
-            file.sha256,
-        )
-        .await
-        {
+        let result = match file.sha256 {
+            Some(sha256) => {
+                crate::update::large_download::download_export(
+                    &s3_path,
+                    &app_dir,
+                    dest_filename,
+                    sha256,
+                )
+                .await
+            }
+            None => {
+                crate::update::large_download::download_plain(&s3_path, &app_dir, dest_filename)
+                    .await
+            }
+        };
+        if let Err(error) = result {
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 
@@ -174,7 +187,9 @@ mod tests {
     use std::collections::HashMap;
 
     fn exports(source: &str, dest: &str) -> HashMap<String, ExportEntry> {
-        HashMap::from([(source.to_string(), ExportEntry::new(dest))])
+        let mut entry = ExportEntry::new(dest);
+        entry.sha256 = Some("0".repeat(64));
+        HashMap::from([(source.to_string(), entry)])
     }
 
     fn pairs(files: &[ExportFile<'_>]) -> Vec<(String, String)> {
@@ -193,7 +208,7 @@ mod tests {
     #[test]
     fn lite_uses_lite_binary_for_dytes() {
         let exports = exports("./dytes.exe", "dytes.exe");
-        let files = export_files("dytes", "windows", &exports);
+        let files = export_files("dytes", "windows", &exports).unwrap();
         if crate::IS_LITE {
             assert_eq!(
                 pairs(&files),
@@ -210,7 +225,7 @@ mod tests {
     #[test]
     fn other_packages_keep_export_name() {
         let exports = exports("./cyctron.exe", "cyctron.exe");
-        let files = export_files("cyctron", "windows", &exports);
+        let files = export_files("cyctron", "windows", &exports).unwrap();
         assert_eq!(
             pairs(&files),
             vec![("cyctron.exe".to_string(), "cyctron.exe".to_string())]

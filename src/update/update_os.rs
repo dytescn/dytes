@@ -69,14 +69,18 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         // 下载到 ./{文件名}，确保路径正确
         let dest_path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
 
+        let sha256 = entry.sha256().ok_or_else(|| {
+            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
+        })?;
+
         println!("  下载: {} -> {}", s3_path, dest_path);
 
-        // 下载文件到 app_dir（大文件走分片下载 + 合并）
+        // 下载文件到 app_dir（内容寻址分片）
         if let Err(error) = crate::update::large_download::download_export(
             &s3_path,
             &app_dir,
             dest_filename,
-            entry.sha256(),
+            sha256,
         )
         .await
         {

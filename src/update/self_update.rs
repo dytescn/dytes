@@ -53,9 +53,13 @@ pub(crate) async fn download_s3_binary(
     fs::create_dir_all(&dir).with_context(|| format!("创建临时目录失败: {}", dir.display()))?;
 
     let dir_str = dir.to_str().context("临时目录路径不是有效 UTF-8")?;
-    if let Err(error) =
-        crate::update::large_download::download_export(&key, dir_str, binary, sha256).await
-    {
+    let result = match sha256 {
+        Some(sha256) => {
+            crate::update::large_download::download_export(&key, dir_str, binary, sha256).await
+        }
+        None => crate::update::large_download::download_plain(&key, dir_str, binary).await,
+    };
+    if let Err(error) = result {
         let _ = fs::remove_dir_all(&dir);
         bail!("S3 下载失败: {key}: {error:#}（请检查 S3 凭证 / 网络）");
     }

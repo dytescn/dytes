@@ -237,15 +237,15 @@ pub async fn update_app_info(
 
         let s3_path = format!("{}{}", base_path, dest_filename);
 
+        let sha256 = entry.sha256().ok_or_else(|| {
+            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
+        })?;
+
         println!("  下载: {} -> {}", s3_path, target.path.display());
 
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            dest_dir,
-            &target.name,
-            entry.sha256(),
-        )
-        .await
+        if let Err(error) =
+            crate::update::large_download::download_export(&s3_path, dest_dir, &target.name, sha256)
+                .await
         {
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }

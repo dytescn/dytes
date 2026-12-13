@@ -177,12 +177,32 @@ pub async fn update_sys_info(
 
         println!("  下载: {} -> {}", s3_path, dest_path.display());
 
-        // 下载文件到目标目录（大文件走分片下载 + 合并）
+        // 清单条目可能因旧发布或跨平台合并缺失 sha256（#48）：
+        // 先从 checksums 回退，仍缺失时保留旧普通路径下载（兼容旧包）。
+        let fallback_sha256 =
+            crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
+                .map(|checksum| checksum.sha256.as_str());
+        let sha256 = entry.sha256().or(fallback_sha256);
+        if entry.sha256().is_none() {
+            if sha256.is_some() {
+                println!(
+                    "  清单条目缺少 sha256，已从 checksums 回退: {}",
+                    dest_filename
+                );
+            } else {
+                println!(
+                    "  警告: 清单缺少 {} 的 sha256 与校验值，回退普通路径下载（旧包兼容）",
+                    dest_filename
+                );
+            }
+        }
+
+        // 下载文件到目标目录（有 sha256 时走内容寻址分片）
         if let Err(error) = crate::update::large_download::download_export(
             &s3_path,
             dest_dir_str,
             dest_name,
-            entry.sha256(),
+            sha256,
         )
         .await
         {

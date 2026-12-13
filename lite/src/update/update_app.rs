@@ -69,6 +69,32 @@ fn merge_local_dependencies(local_path: &Path, remote_text: &str) -> Result<Stri
     Ok(serde_json::to_string_pretty(&remote)?)
 }
 
+/// 读取本地 dytes.json 的版本；缺失或无法解析时返回 `None`。
+fn read_local_manifest_version(app_dir: &str) -> Option<String> {
+    let path = Path::new(app_dir).join("dytes.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    parse_version(value.get("version")?.as_str()?)
+}
+
+/// 判断是否需要拉取并写回线上应用清单。
+///
+/// 有锁文件时按锁文件版本比较；没有锁文件时先看本地清单：
+/// 本地源码包的版本不低于远端时不能覆盖（#50）。
+fn decide_need_update(
+    lock_version: Option<&str>,
+    local_manifest_version: Option<&str>,
+    remote_version: &str,
+) -> bool {
+    match lock_version {
+        Some(local) => local != remote_version && check_version(local, remote_version),
+        None => match local_manifest_version {
+            Some(local) => check_version(local, remote_version),
+            None => true,
+        },
+    }
+}
+
 pub async fn update_app_info(
     name: String,
     config_version: String,
@@ -100,42 +126,49 @@ pub async fn update_app_info(
     println!("  远程应用版本: {}", remote_version_parsed);
 
     // 3. 判断是否需要更新
-    // 如果锁文件版本不存在，或锁文件版本低于远程版本，则更新
-    let need_update = match lock_version {
-        None => {
-            println!("  锁文件中无该包记录，视为首次安装，需要更新");
-            true
-        }
-        Some(local) => {
-            if local == remote_version_parsed {
-                println!(
-                    "  已是最新版本 (本地 {} == 远程 {})",
-                    local, remote_version_parsed
-                );
-                false
-            } else if check_version(&local, &remote_version_parsed) {
-                println!(
-                    "  需要更新: 本地 {} -> 远程 {}",
-                    local, remote_version_parsed
-                );
-                true
-            } else {
-                println!(
-                    "  本地版本 {} 高于远程 {}，无需更新",
-                    local, remote_version_parsed
-                );
-                false
-            }
-        }
-    };
+    // 有锁文件时按锁文件版本比较；没有锁文件时先看本地清单版本，
+    // 避免源码开发包被线上旧清单覆盖（#50）。
+    let app_dir = get_app_dir();
+    let local_manifest_version = read_local_manifest_version(&app_dir);
+    let need_update = decide_need_update(
+        lock_version.as_deref(),
+        local_manifest_version.as_deref(),
+        &remote_version_parsed,
+    );
 
     if !need_update {
+        match (lock_version.as_deref(), local_manifest_version.as_deref()) {
+            (None, Some(local)) => println!(
+                "  无锁文件，本地清单版本 {} 不低于远端 {}，按源码包处理，跳过应用更新",
+                local, remote_version_parsed
+            ),
+            (Some(local), _) if local == remote_version_parsed.as_str() => println!(
+                "  已是最新版本 (本地 {} == 远程 {})",
+                local, remote_version_parsed
+            ),
+            (Some(local), _) => println!(
+                "  本地版本 {} 高于远程 {}，无需更新",
+                local, remote_version_parsed
+            ),
+            (None, None) => {}
+        }
         return Ok(());
+    }
+
+    match (lock_version.as_deref(), local_manifest_version.as_deref()) {
+        (None, Some(local)) => println!(
+            "  无锁文件，本地清单 {} 低于远端 {}，需要更新",
+            local, remote_version_parsed
+        ),
+        (None, None) => println!("  锁文件中无该包记录，视为首次安装，需要更新"),
+        (Some(local), _) => println!(
+            "  需要更新: 本地 {} -> 远程 {}",
+            local, remote_version_parsed
+        ),
     }
 
     // 3.1 仅清单应用：没有产物，只写回清单并登记版本。
     if remote_app_info.exports.is_empty() && remote_app_info.platform_exports.is_empty() {
-        let app_dir = get_app_dir();
         std::fs::create_dir_all(&app_dir).context("创建应用目录失败")?;
         let local_config = Path::new(&app_dir).join("dytes.json");
         let merged_text = merge_local_dependencies(&local_config, &remote_app_info_text)
@@ -256,7 +289,31 @@ pub async fn update_app_info(
 
 #[cfg(test)]
 mod tests {
-    use super::merge_local_dependencies;
+    use super::{decide_need_update, merge_local_dependencies};
+
+    #[test]
+    fn source_package_without_lock_is_not_overwritten() {
+        // 本地源码包版本不低于线上时不能被回写覆盖（#50）。
+        assert!(!decide_need_update(None, Some("1.1.43"), "1.1.41"));
+        assert!(!decide_need_update(None, Some("1.1.41"), "1.1.41"));
+        assert!(decide_need_update(None, Some("1.1.40"), "1.1.41"));
+        assert!(decide_need_update(None, None, "1.1.41"));
+    }
+
+    #[test]
+    fn lock_version_keeps_existing_update_semantics() {
+        assert!(decide_need_update(Some("1.1.40"), Some("1.1.43"), "1.1.41"));
+        assert!(!decide_need_update(
+            Some("1.1.41"),
+            Some("1.1.43"),
+            "1.1.41"
+        ));
+        assert!(!decide_need_update(
+            Some("1.1.43"),
+            Some("1.1.43"),
+            "1.1.41"
+        ));
+    }
 
     #[test]
     fn merge_keeps_manifest_dependencies_but_drops_design_packages() {

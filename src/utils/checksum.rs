@@ -129,8 +129,9 @@ pub fn verify_file(path: &Path, expected: &FileChecksum) -> Result<()> {
 /// 按当前平台查找 checksum：优先 `<platform>/<key>`，回退旧清单的 `<key>`。
 ///
 /// Linux / macOS 可能发布同名产物（例如 `cyctron`），新清单使用平台前缀
-/// 区分；旧清单没有前缀时仍然兼容。
-fn lookup_checksum<'a>(
+/// 区分；旧清单没有前缀时仍然兼容。下载端在清单条目缺少 `sha256` 时
+/// 也用它回退到 `checksums`（见 #48）。
+pub fn find_checksum<'a>(
     key: &str,
     checksums: &'a std::collections::HashMap<String, FileChecksum>,
 ) -> Option<&'a FileChecksum> {
@@ -147,7 +148,7 @@ pub fn verify_download(
     key: &str,
     checksums: &std::collections::HashMap<String, FileChecksum>,
 ) -> Result<()> {
-    if let Some(expected) = lookup_checksum(key, checksums) {
+    if let Some(expected) = find_checksum(key, checksums) {
         if let Err(error) = verify_file(path, expected) {
             let _ = fs::remove_file(path);
             return Err(error.context(format!("校验失败，已删除文件: {}", path.display())));
@@ -161,6 +162,33 @@ pub fn verify_download(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn find_checksum_prefers_platform_and_falls_back() {
+        use std::collections::HashMap;
+
+        let platform = crate::utils::platform::current_platform();
+        let checksum = |sha: &str| FileChecksum {
+            sha256: sha.to_string(),
+            size: 1,
+            sampled: false,
+            sample_bytes: 0,
+        };
+        let mut checksums = HashMap::new();
+        checksums.insert(format!("{platform}/a.dll"), checksum("platform-a"));
+        checksums.insert("a.dll".to_string(), checksum("legacy-a"));
+        checksums.insert("b.dll".to_string(), checksum("legacy-b"));
+
+        assert_eq!(
+            find_checksum("a.dll", &checksums).unwrap().sha256,
+            "platform-a"
+        );
+        assert_eq!(
+            find_checksum("b.dll", &checksums).unwrap().sha256,
+            "legacy-b"
+        );
+        assert!(find_checksum("missing.dll", &checksums).is_none());
+    }
 
     #[test]
     fn verifies_small_file_and_detects_change() {

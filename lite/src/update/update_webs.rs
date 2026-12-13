@@ -1,7 +1,7 @@
 use crate::utils::checksum::verify_download;
 use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
-use crate::update::loader::{download_file, fetch_text};
+use crate::update::loader::fetch_text;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
 use crate::utils::version::{check_version, clean_declared as parse_version};
 use anyhow::{Context, Result};
@@ -118,26 +118,32 @@ pub async fn update_webs_info(
         println!("  下载完成: {}", dest_filename);
     }
 
-    // 4. 如果有 init 脚本，也下载（使用 S3 路径）
+    // 4. 如果有 init 脚本，也走与主文件相同的内容寻址下载（#48）。
     for init_script in &remote_app_info.init {
-        let filename = Path::new(init_script)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
+        // init 值可能带 "./" 或子目录；对象名与本地目标都保留相对路径。
+        let init_path = init_script.trim_start_matches("./");
+        let target = crate::utils::export_path::resolve(Path::new(&web_dir), init_path);
+        fs::create_dir_all(&target.dir)?;
+        let dest_dir = target.dir.to_str().context("Web 目录不是有效 UTF-8")?;
+        let s3_path = format!("{}{}", base_path, init_path);
+        // init 脚本通常也在 exports 中，发布后只保留 large/<sha>；
+        // 清单条目没有独立 sha256 时从 checksums 回退。
+        let sha256 = crate::utils::checksum::find_checksum(init_path, &remote_app_info.checksums)
+            .map(|checksum| checksum.sha256.as_str());
 
-        let s3_path = format!("{}{}", base_path, filename);
-        let dest_path = format!("{}/{}", web_dir, filename);
+        println!("  下载初始化脚本: {} -> {}", s3_path, target.path.display());
 
-        println!("  下载初始化脚本: {} -> {}", s3_path, dest_path);
-
-        if !download_file(&s3_path, &web_dir).await {
-            anyhow::bail!("下载初始化脚本 {} 失败", init_script);
+        if let Err(error) = crate::update::large_download::download_export(
+            &s3_path,
+            dest_dir,
+            &target.name,
+            sha256,
+        )
+        .await
+        {
+            anyhow::bail!("下载初始化脚本 {} 失败: {error:#}", init_script);
         }
-        verify_download(
-            Path::new(&dest_path),
-            filename.as_ref(),
-            &remote_app_info.checksums,
-        )?;
+        verify_download(&target.path, init_path, &remote_app_info.checksums)?;
     }
 
     // 5. 构建 loader 数据

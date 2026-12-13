@@ -307,11 +307,11 @@ fn merge_export_map(local: &mut Value, remote: &Value) -> bool {
                     changed = true;
                 }
             }
-            Some(Value::Object(map)) => {
-                if map.get("sha256").and_then(Value::as_str) != Some(remote_sha) {
-                    map.insert("sha256".to_string(), Value::String(remote_sha.to_string()));
-                    changed = true;
-                }
+            Some(Value::Object(map))
+                if map.get("sha256").and_then(Value::as_str) != Some(remote_sha) =>
+            {
+                map.insert("sha256".to_string(), Value::String(remote_sha.to_string()));
+                changed = true;
             }
             _ => {}
         }

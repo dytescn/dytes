@@ -279,6 +279,92 @@ fn update_manifest_exports(
     Ok(changed)
 }
 
+/// 合并单个导出表（`exports` 或某个平台的导出表）中远程已有的 `sha256`。
+///
+/// 本地条目可能是旧格式字符串（仅文件名），此时升级为 `{ file, sha256 }`。
+fn merge_export_map(local: &mut Value, remote: &Value) -> bool {
+    let Some(local_map) = local.as_object_mut() else {
+        return false;
+    };
+    let Some(remote_map) = remote.as_object() else {
+        return false;
+    };
+
+    let mut changed = false;
+    for (source, remote_entry) in remote_map {
+        let Some(remote_sha) = remote_entry.get("sha256").and_then(Value::as_str) else {
+            continue;
+        };
+        match local_map.get_mut(source) {
+            None => {
+                local_map.insert(source.clone(), remote_entry.clone());
+                changed = true;
+            }
+            Some(Value::String(file)) => {
+                let file = file.clone();
+                if let Some(entry) = local_map.get_mut(source) {
+                    *entry = serde_json::json!({ "file": file, "sha256": remote_sha });
+                    changed = true;
+                }
+            }
+            Some(Value::Object(map)) => {
+                if map.get("sha256").and_then(Value::as_str) != Some(remote_sha) {
+                    map.insert("sha256".to_string(), Value::String(remote_sha.to_string()));
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// 把远程清单中其他平台已发布的导出 `sha256` 合并进本地清单。
+///
+/// 多平台发布时，各平台分别上传共享 `dytes.json`。如果只用本地清单覆盖，
+/// 后发布的平台会抹掉先发布平台的 `platform-exports.<platform>.sha256`，
+/// 导致更新端回退到已不再上传的旧路径（dytes#49）。
+fn merge_remote_export_hashes(
+    manifest: &mut Value,
+    remote: &Value,
+    current_platform: Option<&str>,
+) -> bool {
+    let mut changed = false;
+
+    if let Some(remote_platforms) = remote.get("platform-exports").and_then(Value::as_object) {
+        for (platform, remote_exports) in remote_platforms {
+            // 当前平台以本次上传结果为准，不用远程旧值覆盖。
+            if current_platform == Some(platform.as_str()) {
+                continue;
+            }
+            let Some(local_platforms) = manifest
+                .as_object_mut()
+                .and_then(|object| object.get_mut("platform-exports"))
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            let local_exports = local_platforms
+                .entry(platform.clone())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            changed |= merge_export_map(local_exports, remote_exports);
+        }
+    }
+
+    // 共用 `exports` 只在不区分平台的包里合并；平台专属包以本地结果为准。
+    if current_platform.is_none() {
+        let local_exports = manifest
+            .as_object_mut()
+            .and_then(|object| object.get_mut("exports"));
+        if let (Some(local_exports), Some(remote_exports)) = (local_exports, remote.get("exports"))
+        {
+            changed |= merge_export_map(local_exports, remote_exports);
+        }
+    }
+
+    changed
+}
+
 /// 上传文件切片到 `large/<sha256>/<序号>`，全部成功后写 `info`。
 ///
 /// 所有导出文件都走该入口：小于 4 MiB 的文件只有 1 片，空文件 0 片。
@@ -556,6 +642,11 @@ pub fn publish_with_options(
                             }
                         }
                     }
+                    // 合并其他平台已发布的 platform-exports / exports sha256
+                    // （dytes#49）。当前平台由本次发布结果覆盖。
+                    if merge_remote_export_hashes(&mut manifest, &value, platform_tag) {
+                        println!("  已合并远程清单的导出文件 SHA-256");
+                    }
                 }
             }
             Ok(None) => {}
@@ -611,9 +702,101 @@ pub fn publish_with_options(
 
 #[cfg(test)]
 mod tests {
-    use super::{get_packages_remote_path, get_remote_prefix, plan_after_read_error, IndexPlan};
+    use super::{
+        get_packages_remote_path, get_remote_prefix, merge_remote_export_hashes,
+        plan_after_read_error, IndexPlan,
+    };
+    use serde_json::json;
 
     const INDEX: &str = "system/packages.json";
+
+    #[test]
+    fn merges_remote_platform_sha256_without_overwriting_current() {
+        let mut manifest = json!({
+            "platform-exports": {
+                "windows": {"./a.dll": {"file": "a.dll", "sha256": "stale"}},
+                "linux": {"./liba.so": {"file": "a.so"}},
+                "macos": {"./liba.dylib": {"file": "a.dylib"}}
+            }
+        });
+        let remote = json!({
+            "platform-exports": {
+                "windows": {"./a.dll": {"file": "a.dll", "sha256": "win-sha"}},
+                "linux": {"./liba.so": {"file": "a.so", "sha256": "linux-sha"}},
+                "macos": {"./liba.dylib": {"file": "a.dylib", "sha256": "mac-sha"}}
+            }
+        });
+
+        assert!(merge_remote_export_hashes(
+            &mut manifest,
+            &remote,
+            Some("linux")
+        ));
+        assert_eq!(
+            manifest["platform-exports"]["windows"]["./a.dll"]["sha256"],
+            "win-sha"
+        );
+        assert_eq!(
+            manifest["platform-exports"]["macos"]["./liba.dylib"]["sha256"],
+            "mac-sha"
+        );
+        // 当前平台保留本次发布结果，不应被远程旧值覆盖。
+        assert!(
+            manifest["platform-exports"]["linux"]["./liba.so"]
+                .get("sha256")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn upgrades_string_export_to_object_when_merging() {
+        let mut manifest = json!({
+            "platform-exports": {
+                "windows": {"./a.dll": "a.dll"}
+            }
+        });
+        let remote = json!({
+            "platform-exports": {
+                "windows": {"./a.dll": {"file": "a.dll", "sha256": "win-sha"}}
+            }
+        });
+
+        assert!(merge_remote_export_hashes(
+            &mut manifest,
+            &remote,
+            Some("linux")
+        ));
+        assert_eq!(
+            manifest["platform-exports"]["windows"]["./a.dll"]["file"],
+            "a.dll"
+        );
+        assert_eq!(
+            manifest["platform-exports"]["windows"]["./a.dll"]["sha256"],
+            "win-sha"
+        );
+    }
+
+    #[test]
+    fn merges_shared_exports_only_without_platform() {
+        let mut manifest = json!({
+            "exports": {"./a.dll": "a.dll"}
+        });
+        let remote = json!({
+            "exports": {"./a.dll": {"file": "a.dll", "sha256": "shared-sha"}}
+        });
+
+        assert!(merge_remote_export_hashes(&mut manifest, &remote, None));
+        assert_eq!(manifest["exports"]["./a.dll"]["sha256"], "shared-sha");
+
+        let mut platform_manifest = json!({
+            "platform-exports": {"linux": {"./liba.so": {"file": "a.so"}}}
+        });
+        assert!(!merge_remote_export_hashes(
+            &mut platform_manifest,
+            &remote,
+            Some("linux")
+        ));
+    }
 
     #[test]
     fn read_error_with_missing_object_creates_index() {

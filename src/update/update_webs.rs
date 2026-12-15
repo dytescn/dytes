@@ -1,10 +1,11 @@
-use crate::utils::checksum::verify_download;
-use crate::utils::dytes::DytesConfig;
+use crate::utils::checksum::{find_checksum, verify_download, FileChecksum};
+use crate::utils::dytes::{DytesConfig, ExportEntry};
 use crate::update::env::get_app_dir;
 use crate::update::loader::fetch_text;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
 use crate::utils::version::{check_version, clean_declared as parse_version};
 use anyhow::{Context, Result};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -13,6 +14,33 @@ pub struct WebUpdateResult {
     pub package_name: String,
     pub web_dir: String,
     pub init_scripts: Vec<String>,
+}
+
+/// 按当前版本 checksums 过滤 exports：同一目标文件只保留与当前 checksum 匹配的条目，
+/// 跳过历史版本遗留条目，避免旧文件覆盖新文件后在校验阶段被删除（dytes#53）。
+pub fn select_current_exports<'a>(
+    exports: &'a HashMap<String, ExportEntry>,
+    checksums: &HashMap<String, FileChecksum>,
+) -> Vec<(&'a String, &'a ExportEntry)> {
+    let mut selected = Vec::new();
+    let mut seen_files: HashSet<String> = HashSet::new();
+    for (source, entry) in exports {
+        if let Some(expected) = find_checksum(&entry.file, checksums) {
+            if let Some(entry_sha) = entry.sha256() {
+                if entry_sha != expected.sha256 {
+                    println!(
+                        "  跳过旧版本导出条目: {}（{} 校验值不匹配当前版本）",
+                        source, entry.file
+                    );
+                    continue;
+                }
+            }
+        }
+        if seen_files.insert(entry.file.clone()) {
+            selected.push((source, entry));
+        }
+    }
+    selected
 }
 
 
@@ -90,7 +118,17 @@ pub async fn update_webs_info(
     fs::create_dir_all(&web_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for entry in exports.values() {
+    // 同一目标文件可能残留多个版本的 exports 条目（dytes#53）：只下载与当前版本
+    // checksums 匹配的条目，避免旧版本文件覆盖新文件后校验失败删除目标文件。
+    let selected = select_current_exports(exports, &remote_app_info.checksums);
+    if selected.is_empty() && !exports.is_empty() {
+        anyhow::bail!(
+            "exports 中没有与当前版本 checksums 匹配的导出条目: {}",
+            name
+        );
+    }
+
+    for (source, entry) in &selected {
         let dest_filename = &entry.file;
         let s3_path = format!("{}{}", base_path, dest_filename);
         // exports 的 value 可含子目录，下载目录必须取目标文件的父目录（I-23）。
@@ -105,17 +143,46 @@ pub async fn update_webs_info(
             anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
         })?;
 
-        println!("  下载: {} -> {}", s3_path, target.path.display());
+        // 下载前备份已有文件；校验失败时恢复，避免目标文件被删除。
+        let backup = target.path.with_extension("bak");
+        let has_backup = target.path.exists() && fs::copy(&target.path, &backup).is_ok();
 
-        if let Err(error) =
-            crate::update::large_download::download_export(&s3_path, dest_dir, &target.name, sha256)
-                .await
-        {
-            anyhow::bail!("下载 Web 资源 {} 失败: {error:#}", dest_filename);
+        println!(
+            "  下载: {} -> {}（条目: {}）",
+            s3_path,
+            target.path.display(),
+            source
+        );
+
+        let result = async {
+            crate::update::large_download::download_export(
+                &s3_path,
+                dest_dir,
+                &target.name,
+                sha256,
+            )
+            .await?;
+            verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
+            Ok::<(), anyhow::Error>(())
         }
+        .await;
 
-        verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
-        println!("  下载完成: {}", dest_filename);
+        match result {
+            Ok(()) => {
+                if has_backup {
+                    let _ = fs::remove_file(&backup);
+                }
+                println!("  下载完成: {}", dest_filename);
+            }
+            Err(error) => {
+                if has_backup {
+                    let _ = fs::rename(&backup, &target.path);
+                } else {
+                    let _ = fs::remove_file(&target.path);
+                }
+                anyhow::bail!("下载 Web 资源 {} 失败: {error:#}", dest_filename);
+            }
+        }
     }
 
     // 4. 如果有 init 脚本，也走与主文件相同的内容寻址下载（#48）。
@@ -143,10 +210,10 @@ pub async fn update_webs_info(
         verify_download(&target.path, init_path, &remote_app_info.checksums)?;
     }
 
-    // 5. 构建 loader 数据
+    // 5. 构建 loader 数据（仅包含当前版本选中的导出条目）
     let mut loader = Vec::new();
-    for (source, entry) in exports {
-        loader.push(vec![source.clone(), entry.file.clone()]);
+    for (source, entry) in &selected {
+        loader.push(vec![(*source).clone(), entry.file.clone()]);
     }
 
     // 6. 写入锁文件

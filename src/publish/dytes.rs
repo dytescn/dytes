@@ -276,7 +276,41 @@ fn update_manifest_exports(
             _ => anyhow::bail!("不支持的导出条目格式: {source}"),
         }
     }
+
+    // 清理指向同一目标文件的旧版本条目：本次发布只会保留各导出文件自己的 source key，
+    // 避免清单 exports 累积旧版本条目导致下载端互相覆盖、校验失败（dytes#53）。
+    let published_files: std::collections::HashSet<String> = sha256s
+        .keys()
+        .filter_map(|source| exports.get(source).and_then(export_entry_file))
+        .collect();
+    if !published_files.is_empty() {
+        let before = exports.len();
+        exports.retain(|key, value| {
+            if sha256s.contains_key(key) {
+                return true;
+            }
+            match export_entry_file(value) {
+                Some(file) => !published_files.contains(&file),
+                None => true,
+            }
+        });
+        if exports.len() != before {
+            changed = true;
+        }
+    }
     Ok(changed)
+}
+
+/// 取出 exports 条目映射的目标文件名（兼容旧格式字符串与新格式对象）。
+fn export_entry_file(value: &Value) -> Option<String> {
+    match value {
+        Value::String(file) => Some(file.clone()),
+        Value::Object(map) => map
+            .get("file")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        _ => None,
+    }
 }
 
 /// 合并单个导出表（`exports` 或某个平台的导出表）中远程已有的 `sha256`。

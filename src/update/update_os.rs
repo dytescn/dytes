@@ -69,21 +69,41 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         // 下载到 ./{文件名}，确保路径正确
         let dest_path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
 
-        let sha256 = entry.sha256().ok_or_else(|| {
-            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
-        })?;
+        let fallback_sha256 =
+            crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
+                .map(|checksum| checksum.sha256.as_str());
+        let sha256 = entry.sha256().or(fallback_sha256);
+        if sha256.is_none() {
+            println!(
+                "  清单条目与 checksums 均缺少 sha256，尝试按旧普通路径下载: {}",
+                s3_path
+            );
+        } else if entry.sha256().is_none() {
+            println!(
+                "  清单条目缺少 sha256，已从 checksums 回退: {}",
+                dest_filename
+            );
+        }
 
         println!("  下载: {} -> {}", s3_path, dest_path);
 
-        // 下载文件到 app_dir（内容寻址分片）
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            &app_dir,
-            dest_filename,
-            sha256,
-        )
-        .await
-        {
+        // 下载文件到 app_dir：有 sha256 时走内容寻址分片，否则按旧普通路径下载（兼容旧发布）。
+        let download_result = match sha256 {
+            Some(sha256) => {
+                crate::update::large_download::download_export(
+                    &s3_path,
+                    &app_dir,
+                    dest_filename,
+                    sha256,
+                )
+                .await
+            }
+            None => {
+                crate::update::large_download::download_plain(&s3_path, &app_dir, dest_filename)
+                    .await
+            }
+        };
+        if let Err(error) = download_result {
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 

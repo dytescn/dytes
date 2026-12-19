@@ -101,9 +101,21 @@ pub async fn update_webs_info(
             .to_str()
             .context("Web 目录不是有效 UTF-8")?;
 
-        let sha256 = entry.sha256().ok_or_else(|| {
-            anyhow::anyhow!("清单条目缺少 sha256，无法定位分片: {}", dest_filename)
+        let fallback_sha256 =
+            crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
+                .map(|checksum| checksum.sha256.as_str());
+        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+            anyhow::anyhow!(
+                "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
+                dest_filename
+            )
         })?;
+        if entry.sha256().is_none() {
+            println!(
+                "  清单条目缺少 sha256，已从 checksums 回退: {}",
+                dest_filename
+            );
+        }
 
         println!("  下载: {} -> {}", s3_path, target.path.display());
 

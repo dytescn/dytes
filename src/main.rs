@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 
 use dytes::init::InitArgs;
 use dytes::install::cli::InstallArgs;
+use dytes::logs::LogsArgs;
 use dytes::publish::cli::{CheckArgs, PublishArgs};
 use dytes::setup::SetupArgs;
 use dytes::test::TestArgs;
@@ -40,6 +41,8 @@ enum Commands {
     Init(InitArgs),
     /// 管理 S3 凭证与工具配置
     Config(ConfigArgs),
+    /// 收集目录内文本日志并上传到 S3（logs/年-月-日/<uuid>/<随机uuid>.log）
+    Logs(LogsArgs),
     /// 安装 dytes 自身（Windows 双击安装，写入用户 PATH）
     Setup(SetupArgs),
 }
@@ -68,6 +71,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Test(args) => dytes::test::run(args),
         Commands::Init(args) => dytes::init::run(args),
         Commands::Config(args) => dytes::utils::config::run(args),
+        Commands::Logs(args) => dytes::logs::run(args),
         Commands::Setup(args) => dytes::setup::run_cli(args),
     }
 }

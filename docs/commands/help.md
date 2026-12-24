@@ -32,6 +32,7 @@ Commands:
   test         本地包自检并离线演练安装
   init         初始化 dytes.json
   config       管理 S3 凭证与工具配置
+  logs         收集目录内文本日志并上传到 S3
   help         Print this message or the help of the given subcommand(s)
 ```
 

@@ -14,6 +14,7 @@ dytes check        校验包清单
 dytes test         本地包自检并离线演练安装
 dytes init         初始化 dytes.json
 dytes config       S3 凭证与工具配置
+dytes logs         收集目录内文本日志并上传到 S3
 dytes setup        安装 dytes 自身（Windows：装到用户目录并写入 PATH）
 dytes help         帮助
 dytes --version    版本
@@ -233,7 +234,26 @@ dytes init [--type <type>] [--name <name>] [--version <ver>]
 | `web` | `exports: {}` + `init: ["./setup.json"]` |
 | `design_plugins` | `plugins_type`、`targets`、`use_ai`、`mcp`，`exports: {}` |
 
-## 10. 推荐工作流
+## 10. `dytes logs`
+
+```bash
+dytes logs [DIR] [--config <FILE>] [--dry-run] [--json]
+```
+
+收集指定目录（默认当前目录）内的文本日志文件（`.log` / `.txt` / `.md` 等），合并成一个日志文件，
+上传到 S3：`logs/<年-月-日>/<dytes.json 的 uuid>/<随机 uuid>.log`（日期取本地日期）。
+
+- `DIR`：日志目录，递归收集；跳过隐藏文件/目录、`.git` / `.dytes` / `node_modules` / `target`
+  与二进制文件；
+- `--config <FILE>`：读取 `uuid` 的清单，默认当前目录的 `dytes.json`；
+- `--dry-run`：只列出将收集的文件与目标对象名，不上传；
+- `--json`：机器可读输出（`key` / `uuid` / `date` / `files` / `bytes` / `uploaded`）。
+
+文件按相对路径排序合并，每个文件前输出 `===== <相对路径> =====` 分隔行。
+目录为空（无文本文件）返回 `1`；目录不存在返回 `2`；清单或 `uuid` 缺失、S3 凭证缺失返回 `3`。
+详细规划见 [commands/logs.md](commands/logs.md)。
+
+## 11. 推荐工作流
 
 ```bash
 dytes config set s3.bucket packages

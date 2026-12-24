@@ -14,6 +14,7 @@ Design software package management tool: a single Rust binary that installs, upd
 | `dytes test` | 本地包自检、在线更新依赖并演练安装 |
 | `dytes init` | 初始化 `dytes.json` |
 | `dytes config` | 管理 S3 凭证与平台配置 |
+| `dytes logs` | 收集目录内文本日志并上传到 S3（`logs/年-月-日/<uuid>/<随机uuid>.log`） |
 | `dytes setup` | 安装 dytes 自身（Windows：用户目录 + 用户 PATH；双击 exe 等同） |
 
 完整参数与退出码见 [docs/cmd.md](docs/cmd.md)，每个命令的详细规划见 [docs/commands/](docs/commands/README.md)。

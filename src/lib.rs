@@ -2,6 +2,7 @@
 
 pub mod init;
 pub mod install;
+pub mod logs;
 pub mod publish;
 pub mod setup;
 pub mod test;

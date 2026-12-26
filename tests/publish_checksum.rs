@@ -23,6 +23,20 @@ fn platform_specific_exports_keep_platform_prefix() {
 }
 
 #[test]
+fn platform_specific_exports_use_matched_platform_tag() {
+    // 当前主分类为 win_x64 时，旧清单命中的 windows 分类仍使用 windows 前缀，
+    // 与远程路径 .../windows/<file> 保持一致。
+    assert_eq!(
+        checksum_key("win_x64", Some("windows"), "info_lib.dll"),
+        "windows/info_lib.dll"
+    );
+    assert_eq!(
+        checksum_key("mac_x64", Some("macos"), "piksel.app"),
+        "macos/piksel.app"
+    );
+}
+
+#[test]
 fn shared_exports_use_bare_filename() {
     assert_eq!(
         checksum_key("windows", None, "assets/css/base.css"),

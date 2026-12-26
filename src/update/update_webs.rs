@@ -82,20 +82,30 @@ pub async fn update_webs_info(
     }
 
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_app_info, &platform)
+    let Some(groups) =
+        crate::utils::platform::select_export_groups(&remote_app_info, &platform)
     else {
         anyhow::bail!("包 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("webs/{}", name),
-        &remote_app_info.version,
-        platform_tag,
-    );
+    let entries = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_app_info.version);
     println!("  平台: {}", platform);
-    println!("  导出文件: {:?}", exports);
+    println!(
+        "  平台分类: {}",
+        groups
+            .iter()
+            .map(|group| group.platform.unwrap_or("exports"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  导出文件: {:?}",
+        entries
+            .iter()
+            .map(|item| item.entry.file.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // 依赖由 update::run::dytes 的依赖计划统一展开与排序，这里不再递归安装。
 
@@ -120,16 +130,39 @@ pub async fn update_webs_info(
     // 3. 下载导出的文件（使用 S3 路径）
     // 同一目标文件可能残留多个版本的 exports 条目（dytes#53）：只下载与当前版本
     // checksums 匹配的条目，避免旧版本文件覆盖新文件后校验失败删除目标文件。
-    let selected = select_current_exports(exports, &remote_app_info.checksums);
-    if selected.is_empty() && !exports.is_empty() {
+    let mut selected = Vec::new();
+    for item in &entries {
+        if let Some(expected) =
+            find_checksum(&item.entry.file, &remote_app_info.checksums)
+        {
+            if let Some(entry_sha) = item.entry.sha256() {
+                if entry_sha != expected.sha256 {
+                    println!(
+                        "  跳过旧版本导出条目: {}（{} 校验值不匹配当前版本）",
+                        item.source, item.entry.file
+                    );
+                    continue;
+                }
+            }
+        }
+        selected.push(*item);
+    }
+    if selected.is_empty() && !entries.is_empty() {
         anyhow::bail!(
             "exports 中没有与当前版本 checksums 匹配的导出条目: {}",
             name
         );
     }
 
-    for (source, entry) in &selected {
+    for item in &selected {
+        let source = item.source;
+        let entry = item.entry;
         let dest_filename = &entry.file;
+        let base_path = crate::utils::platform::remote_base(
+            &format!("webs/{}", name),
+            &remote_app_info.version,
+            item.platform,
+        );
         let s3_path = format!("{}{}", base_path, dest_filename);
         // exports 的 value 可含子目录，下载目录必须取目标文件的父目录（I-23）。
         let target = crate::utils::export_path::resolve(Path::new(&web_dir), dest_filename);
@@ -204,7 +237,22 @@ pub async fn update_webs_info(
         let target = crate::utils::export_path::resolve(Path::new(&web_dir), init_path);
         fs::create_dir_all(&target.dir)?;
         let dest_dir = target.dir.to_str().context("Web 目录不是有效 UTF-8")?;
-        let s3_path = format!("{}{}", base_path, init_path);
+        let init_group = groups
+            .iter()
+            .find(|group| {
+                group.exports.values().any(|entry| {
+                    entry.file == init_path
+                        || Path::new(&entry.file).file_name()
+                            == Path::new(init_path).file_name()
+                })
+            })
+            .or_else(|| groups.first());
+        let init_base_path = crate::utils::platform::remote_base(
+            &format!("webs/{}", name),
+            &remote_app_info.version,
+            init_group.and_then(|group| group.platform),
+        );
+        let s3_path = format!("{}{}", init_base_path, init_path);
         // init 脚本通常也在 exports 中，发布后只保留 large/<sha>；
         // 清单条目没有独立 sha256 时从 checksums 回退。
         let sha256 = crate::utils::checksum::find_checksum(init_path, &remote_app_info.checksums)
@@ -224,8 +272,8 @@ pub async fn update_webs_info(
 
     // 5. 构建 loader 数据（仅包含当前版本选中的导出条目）
     let mut loader = Vec::new();
-    for (source, entry) in &selected {
-        loader.push(vec![(*source).clone(), entry.file.clone()]);
+    for item in &selected {
+        loader.push(vec![item.source.to_string(), item.entry.file.clone()]);
     }
 
     // 6. 写入锁文件

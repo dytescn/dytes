@@ -123,3 +123,69 @@ fn check_passes_app_without_exports() {
 
     assert_code(&env.run(&["check"]), 0);
 }
+
+#[test]
+fn check_merges_all_matching_platform_categories() {
+    let env = TestEnv::new();
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "piksel",
+            "version": "1.0.0",
+            "type": "core",
+            "platform-exports": {
+                "macos": { "./res/common.json": "common.json" },
+                "mac_x64": { "./bin/piksel": "piksel.app" }
+            }
+        }),
+    );
+    env.write("res/common.json", "{}");
+    env.write("bin/piksel", "bin");
+
+    let out = env.run(&["check", "--platform", "mac_x64"]);
+    assert_code(&out, 0);
+    assert!(stdout(&out).contains("./res/common.json"));
+    assert!(stdout(&out).contains("./bin/piksel"));
+
+    // mac_arm64 没有专用分类时回退通用 macos 分类
+    let out = env.run(&["check", "--platform", "mac_arm64"]);
+    assert_code(&out, 0);
+    assert!(stdout(&out).contains("./res/common.json"));
+
+    // 未命中的平台分类仍然报 platform-exports 缺少对应平台
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "piksel",
+            "version": "1.0.0",
+            "type": "core",
+            "platform-exports": {
+                "mac_x64": { "./bin/piksel": "piksel.app" }
+            }
+        }),
+    );
+    let out = env.run(&["check", "--platform", "mac_arm64"]);
+    assert_code(&out, 3);
+    assert!(stdout(&out).contains("platform-exports 缺少 mac_arm64"));
+}
+
+#[test]
+fn check_falls_back_to_legacy_platform_category() {
+    let env = TestEnv::new();
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "piksel",
+            "version": "1.0.0",
+            "type": "core",
+            "platform-exports": {
+                "macos": { "./bin/piksel": "piksel.app" }
+            }
+        }),
+    );
+    env.write("bin/piksel", "bin");
+
+    assert_code(&env.run(&["check", "--platform", "mac_x64"]), 0);
+    assert_code(&env.run(&["check", "--platform", "mac_arm64"]), 0);
+    assert_code(&env.run(&["check", "--platform", "windows"]), 3);
+}

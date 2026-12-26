@@ -29,7 +29,7 @@ fn export_files<'a>(
 ) -> Result<Vec<ExportFile<'a>>> {
     if crate::IS_LITE
         && name == "dytes"
-        && crate::utils::platform::normalize_platform(platform) == "windows"
+        && crate::utils::platform::platform_os(platform) == Some("windows")
     {
         if let Some(entry) = exports
             .values()

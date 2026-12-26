@@ -25,7 +25,7 @@ dytes test [<dir>] [--type <type>] [--platform <platform>]
 | --- | --- | --- |
 | `[DIR]` | 包目录，默认当前目录 | 已实现 |
 | `--type <type>` | 只接受指定类型；不一致返回 `3` | 已实现 |
-| `--platform <platform>` | 选择 `platform-exports`，默认当前平台 | 已实现 |
+| `--platform <platform>` | 选择 `platform-exports` 的平台分类（如 `macos_x64`），默认当前平台；演练当前平台的全部命中分类 | 已实现 |
 | `--manifest-only` | 允许没有 exports 的仅清单包 | 已实现 |
 | `--work-dir <path>` | 演练目录，必须位于 `.dytes/` 内（相对路径）且不存在 | 已实现 |
 | `--keep` | 保留演练目录，便于排查 | 已实现 |

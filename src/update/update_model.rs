@@ -41,19 +41,22 @@ pub async fn update_model_info(name: String, declared_version: String) -> Result
     }
 
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_info, &platform)
+    let Some(groups) = crate::utils::platform::select_export_groups(&remote_info, &platform)
     else {
         anyhow::bail!("模型 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("models/{}", name),
-        &remote_info.version,
-        platform_tag,
-    );
+    let exports = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_info.version);
     println!("  平台: {}", platform);
+    println!(
+        "  平台分类: {}",
+        groups
+            .iter()
+            .map(|group| group.platform.unwrap_or("exports"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 
     if let Ok(Some(lock_version)) = get_package_version_from_lock(&name) {
         if let (Some(local), Some(remote)) = (
@@ -73,22 +76,27 @@ pub async fn update_model_info(name: String, declared_version: String) -> Result
     println!("  安装目录: {}", model_dir);
 
     let mut loader = Vec::new();
-    for (source_path, entry) in exports {
-        let dest_filename = &entry.file;
+    for item in &exports {
+        let dest_filename = &item.entry.file;
         if dest_filename.contains('/') || dest_filename.contains(std::path::MAIN_SEPARATOR) {
             anyhow::bail!("不支持的导出路径（只允许文件名）: {}", dest_filename);
         }
+        let base_path = crate::utils::platform::remote_base(
+            &format!("models/{}", name),
+            &remote_info.version,
+            item.platform,
+        );
         let s3_file = format!("{}{}", base_path, dest_filename);
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+        let sha256 = item.entry.sha256().or(fallback_sha256).ok_or_else(|| {
             anyhow::anyhow!(
                 "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
                 dest_filename
             )
         })?;
-        if entry.sha256().is_none() {
+        if item.entry.sha256().is_none() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
@@ -110,7 +118,7 @@ pub async fn update_model_info(name: String, declared_version: String) -> Result
             dest_filename,
             &remote_info.checksums,
         )?;
-        loader.push(vec![source_path.clone(), dest_filename.clone()]);
+        loader.push(vec![item.source.to_string(), dest_filename.clone()]);
     }
 
     update_package_in_lock(

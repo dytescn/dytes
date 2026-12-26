@@ -382,7 +382,7 @@ fn verify_mcp_libraries(package_dir: &str, app_dir: &str) -> Result<()> {
 fn verify_mcp_library(app_dir: &str, library: &str, expected_uuid: &str) -> Result<()> {
     let platform = crate::utils::platform::current_platform();
     // arm 平台统一使用 `.alib`，同时兼容按 `.so` 发布的历史包。
-    let exts: &[&str] = match platform.as_str() {
+    let exts: &[&str] = match crate::utils::platform::platform_family(&platform) {
         "windows" => &["dll"],
         "macos" => &["dylib"],
         "arm" => &["alib", "so"],

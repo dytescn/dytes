@@ -117,13 +117,43 @@ pub async fn fetch_optional_text(path_or_url: &str) -> Result<Option<String>> {
             Ok(Some(text))
         }
         Err(error) => {
-            let text = format!("{error}");
-            if is_missing_object_error(&text) {
+            if is_missing_object_sdk_error(&error) || is_missing_object_error(&format!("{error}")) {
                 Ok(None)
             } else {
-                Err(anyhow!("S3 对象读取失败: {}: {}", path_or_url, error))
+                Err(anyhow!("S3 对象读取失败: {}: {}", path_or_url, describe_sdk_error(&error)))
             }
         }
+    }
+}
+
+/// aws-sdk 的 `SdkError` 顶层 `Display` 只有 `service error`，不含 HTTP 状态码与错误码；
+/// 需要解出 `ServiceError` 的原始响应状态与错误变体后再判断“对象不存在”。
+fn is_missing_object_sdk_error<E>(error: &SdkError<E, aws_sdk_s3::config::http::HttpResponse>) -> bool
+where
+    E: std::fmt::Debug,
+{
+    match error {
+        SdkError::ServiceError(inner) => {
+            let status = inner.raw().status().as_u16();
+            if status == 404 || status == 403 {
+                return true;
+            }
+            is_missing_object_error(&format!("{:?}", inner.err()))
+        }
+        _ => false,
+    }
+}
+
+/// 组装可读的 S3 错误描述：优先保留原始 HTTP 状态与错误细节。
+fn describe_sdk_error<E>(error: &SdkError<E, aws_sdk_s3::config::http::HttpResponse>) -> String
+where
+    E: std::fmt::Debug,
+{
+    match error {
+        SdkError::ServiceError(inner) => {
+            format!("HTTP {} ({:?})", inner.raw().status(), inner.err())
+        }
+        _ => format!("{error}"),
     }
 }
 
@@ -338,9 +368,10 @@ async fn download_from_s3(object_name: &str, output_dir: &str) -> Result<()> {
         .await
         .map_err(|error| {
             let should_retry = is_retryable_s3_error(&error);
-            let detail = format!("{error}");
+            let detail = describe_sdk_error(&error);
             let lower = detail.to_lowercase();
-            if lower.contains("notfound")
+            if is_missing_object_sdk_error(&error)
+                || lower.contains("notfound")
                 || lower.contains("no such key")
                 || lower.contains("nosuchkey")
                 || lower.contains("404")

@@ -138,13 +138,19 @@ fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub(crate) fn binary_entry(config: &DytesConfig, platform: &str) -> Result<(String, Option<String>)> {
+pub(crate) fn binary_entry(
+    config: &DytesConfig,
+    platform: &str,
+) -> Result<(String, Option<String>, Option<String>)> {
     // Lite 构建固定使用发布流程上传的 Lite 产物，避免 self-update 拉到完整版。
     // Lite 产物不进入 `large/` 分片索引，因此不携带清单中的 sha256。
-    if crate::IS_LITE && platform::normalize_platform(platform) == "windows" {
-        return Ok(("dytes-lite.exe".to_string(), None));
+    if crate::IS_LITE && platform::platform_os(platform) == Some("windows") {
+        let tag = platform::select_exports(config, platform)
+            .and_then(|(_, tag)| tag)
+            .map(str::to_string);
+        return Ok(("dytes-lite.exe".to_string(), None, tag));
     }
-    let Some((exports, _)) = platform::select_exports(config, platform) else {
+    let Some((exports, tag)) = platform::select_exports(config, platform) else {
         bail!("dytes 未发布平台 {platform}");
     };
     let entry = exports
@@ -155,7 +161,11 @@ pub(crate) fn binary_entry(config: &DytesConfig, platform: &str) -> Result<(Stri
         })
         .or_else(|| exports.values().next())
         .context("dytes 清单没有导出文件")?;
-    Ok((entry.file.clone(), entry.sha256().map(str::to_string)))
+    Ok((
+        entry.file.clone(),
+        entry.sha256().map(str::to_string),
+        tag.map(str::to_string),
+    ))
 }
 
 #[cfg(unix)]
@@ -272,9 +282,17 @@ pub async fn run(check: bool, force: bool, json_output: bool) -> Result<SelfUpda
 
     println!("更新 dytes: v{current} -> v{latest}（{platform}）");
 
-    let (binary, sha256) = binary_entry(&config, &platform)?;
-    let key = download_s3_binary(&latest, &platform, &binary, sha256.as_deref(), &temp).await?;
-    verify_s3_checksum(&latest, &platform, &binary, &temp).await?;
+    let (binary, sha256, matched_platform) = binary_entry(&config, &platform)?;
+    let download_platform = matched_platform.as_deref().unwrap_or(platform.as_str());
+    let key = download_s3_binary(
+        &latest,
+        download_platform,
+        &binary,
+        sha256.as_deref(),
+        &temp,
+    )
+    .await?;
+    verify_s3_checksum(&latest, download_platform, &binary, &temp).await?;
 
     set_executable(&temp)?;
     replace_binary(&temp, &target)?;
@@ -333,6 +351,12 @@ mod tests {
         assert_eq!(binary_entry(&config, "windows").unwrap().0, windows);
         assert_eq!(binary_entry(&config, "linux").unwrap().0, "dytes.bin");
         assert_eq!(binary_entry(&config, "macos").unwrap().0, "dytes.app");
+        // 新平台分类回退到清单中的通用 windows / macos 分类
+        assert_eq!(binary_entry(&config, "windows_x64").unwrap().0, windows);
+        assert_eq!(
+            binary_entry(&config, "macos_x64").unwrap().2.as_deref(),
+            Some("macos")
+        );
     }
 
     #[test]

@@ -436,3 +436,29 @@ fn test_work_dir_must_stay_inside_dytes() {
     assert!(stderr(&out).contains("--work-dir"));
     assert!(!env.root().join("outside").exists());
 }
+
+#[test]
+fn test_rehearses_all_matching_platform_categories() {
+    let env = TestEnv::new();
+    env.write_json(
+        "dytes.json",
+        &json!({
+            "name": "piksel",
+            "version": "1.0.0",
+            "type": "app",
+            "platform-exports": {
+                "macos": { "./res/common.json": { "file": "common.json" } },
+                "mac_x64": { "./bin/piksel": { "file": "piksel.app" } }
+            }
+        }),
+    );
+    env.write("res/common.json", "{}");
+    env.write("bin/piksel", "bin");
+
+    let out = env.run(&[
+        "test", "--platform", "mac_x64", "--work-dir", "rehearsal", "--keep",
+    ]);
+    assert_code(&out, 0);
+    assert!(env.root().join(".dytes/rehearsal/common.json").is_file());
+    assert!(env.root().join(".dytes/rehearsal/piksel.app").is_file());
+}

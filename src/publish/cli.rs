@@ -247,16 +247,19 @@ pub fn evaluate_check(
             ));
         }
         _ if manifest_only => {}
-        _ => match platform::select_exports(&config, platform) {
-            Some((exports, _)) if !exports.is_empty() => {
-                report.pass("exports 非空", format!("{} 个", exports.len()));
-                for source in exports.keys() {
-                    let path = dir.join(source.trim_start_matches("./"));
-                    report.record(
-                        format!("exports 文件存在: {source}"),
-                        path.is_file(),
-                        path.display().to_string(),
-                    );
+        _ => match platform::select_export_groups(&config, platform) {
+            Some(groups) if groups.iter().any(|group| !group.exports.is_empty()) => {
+                let total: usize = groups.iter().map(|group| group.exports.len()).sum();
+                report.pass("exports 非空", format!("{} 个", total));
+                for group in &groups {
+                    for source in group.exports.keys() {
+                        let path = dir.join(source.trim_start_matches("./"));
+                        report.record(
+                            format!("exports 文件存在: {source}"),
+                            path.is_file(),
+                            path.display().to_string(),
+                        );
+                    }
                 }
             }
             Some(_) => report.fail("exports 非空", "<缺失>"),

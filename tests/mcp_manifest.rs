@@ -195,3 +195,46 @@ fn rejects_inline_schema_not_object() {
         "{labels:?}"
     );
 }
+
+#[test]
+fn accepts_platform_categories_and_object_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = json!({
+        "name": "demo_plugin",
+        "version": "0.1.0",
+        "type": "design_plugins",
+        "plugins_type": "sys_plugins",
+        "target": "common",
+        "use_ai": false,
+        "platform-exports": {
+            "macos": { "./res/settings.json": { "file": "settings.json" } },
+            "mac_x64": { "./target/release/demo.dylib": { "file": "demo.dylib" } }
+        }
+    });
+    write(dir.path().join("res/settings.json"), "{}");
+    write(dir.path().join("target/release/demo.dylib"), "dylib");
+
+    let report = check_design_plugin(dir.path(), &value, "mac_x64");
+    assert!(report.passed(), "{:#?}", report.items);
+
+    let report = check_design_plugin(dir.path(), &value, "mac_arm64");
+    assert!(report.passed(), "{:#?}", report.items);
+    let value_only_x64 = json!({
+        "name": "demo_plugin",
+        "version": "0.1.0",
+        "type": "design_plugins",
+        "plugins_type": "sys_plugins",
+        "target": "common",
+        "use_ai": false,
+        "platform-exports": {
+            "mac_x64": { "./target/release/demo.dylib": { "file": "demo.dylib" } }
+        }
+    });
+    let report = check_design_plugin(dir.path(), &value_only_x64, "mac_arm64");
+    assert!(!report.passed());
+    assert!(report
+        .items
+        .iter()
+        .any(|item| item.label == "当前平台导出"
+            && item.detail.contains("platform-exports 缺少 mac_arm64")));
+}

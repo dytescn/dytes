@@ -1,7 +1,7 @@
 {
   "name": "dytes",
   "uuid": "e73fdb52-ae2f-49d6-9bac-a77e1952b229",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "Design software package management tool",
   "keywords": [
     "piksel",
@@ -13,6 +13,18 @@
   "type": "core",
   "license": "MIT",
   "platform-exports": {
+    "windows_x64": {
+      "./target/release/dytes.exe": "dytes.exe"
+    },
+    "linux_x64": {
+      "./target/release/dytes": "dytes.bin"
+    },
+    "linux_arm64": {
+      "./target/release/dytes": "dytes.arm"
+    },
+    "macos": {
+      "./target/release/dytes": "dytes.app"
+    },
     "windows": {
       "./target/release/dytes.exe": "dytes.exe"
     },
@@ -21,9 +33,6 @@
     },
     "arm": {
       "./target/release/dytes": "dytes.arm"
-    },
-    "macos": {
-      "./target/release/dytes": "dytes.app"
     }
   }
 }

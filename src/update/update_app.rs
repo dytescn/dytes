@@ -8,6 +8,17 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 
+
+/// 平台分类标签（用于日志输出）：命中 `platform-exports` 时显示分类键，回退顶层
+/// `exports` 时显示 `exports`。
+fn category_labels(groups: &[crate::utils::platform::ExportGroup<'_>]) -> String {
+    groups
+        .iter()
+        .map(|group| group.platform.unwrap_or("exports"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// 判断是否为 HTML 文件
 fn is_html_file(filename: &str) -> bool {
     let ext = Path::new(filename)
@@ -189,30 +200,34 @@ pub async fn update_app_info(
 
     // 4. 远程清单已获取
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_app_info, &platform)
+    let Some(groups) =
+        crate::utils::platform::select_export_groups(&remote_app_info, &platform)
     else {
         anyhow::bail!("包 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("app/{}", name),
-        &remote_app_info.version,
-        platform_tag,
-    );
-
     // 平台专用清单必须带有当前平台的可执行后缀，避免拼出 `linux/dytes`
     // 这类不存在的下载路径；旧清单（仅 exports）只提示，保持兼容。
-    match crate::utils::platform::validate_platform_exports(exports, &platform) {
-        Ok(()) => {}
-        Err(message) if platform_tag.is_some() => {
-            anyhow::bail!("应用 {} 的导出文件与当前平台不匹配: {message}", name)
+    for group in &groups {
+        match crate::utils::platform::validate_platform_exports(group.exports, &platform) {
+            Ok(()) => {}
+            Err(message) if group.platform.is_some() => {
+                anyhow::bail!("应用 {} 的导出文件与当前平台不匹配: {message}", name)
+            }
+            Err(message) => println!("  警告: {message}"),
         }
-        Err(message) => println!("  警告: {message}"),
     }
+    let exports = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_app_info.version);
     println!("  平台: {}", platform);
-    println!("  导出文件: {:?}", exports);
+    println!("  平台分类: {}", category_labels(&groups));
+    println!(
+        "  导出文件: {:?}",
+        exports
+            .iter()
+            .map(|item| item.entry.file.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // 5. 获取应用目录
     let app_dir = get_app_dir();
@@ -220,8 +235,13 @@ pub async fn update_app_info(
     println!("  应用目录: {}", app_dir);
 
     // 6. 下载导出的文件（失败即中止）
-    for entry in exports.values() {
-        let dest_filename = &entry.file;
+    for item in &exports {
+        let dest_filename = &item.entry.file;
+        let base_path = crate::utils::platform::remote_base(
+            &format!("app/{}", name),
+            &remote_app_info.version,
+            item.platform,
+        );
         let is_html = is_html_file(dest_filename);
         // 非 HTML 产物保留 exports 中的相对路径；HTML 统一放到 web/ 下。
         let dest_path_root = if is_html {
@@ -240,13 +260,13 @@ pub async fn update_app_info(
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+        let sha256 = item.entry.sha256().or(fallback_sha256).ok_or_else(|| {
             anyhow::anyhow!(
                 "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
                 dest_filename
             )
         })?;
-        if entry.sha256().is_none() {
+        if item.entry.sha256().is_none() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
@@ -280,8 +300,8 @@ pub async fn update_app_info(
 
     // 8. 构建 loader 数据
     let mut loader = Vec::new();
-    for (source, entry) in exports {
-        loader.push(vec![source.clone(), entry.file.clone()]);
+    for item in &exports {
+        loader.push(vec![item.source.to_string(), item.entry.file.clone()]);
     }
 
     // 9. 写入锁文件

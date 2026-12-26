@@ -174,12 +174,12 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            platform: windows
+            platform: windows_x64
             binary: dytes.exe
             artifact: dytes-windows.exe
             package: dytes.exe
           - os: ubuntu-22.04
-            platform: linux
+            platform: linux_x64
             binary: dytes
             artifact: dytes-linux.bin
             package: dytes.bin
@@ -187,7 +187,7 @@ jobs:
           # GitHub 托管的 arm64 runner：公共仓库 4 vCPU；私有仓库按标准 runner
           # 计费（2 vCPU）。
           - os: ubuntu-22.04-arm
-            platform: arm
+            platform: linux_arm64
             binary: dytes
             artifact: dytes-arm.arm
             package: dytes.arm
@@ -408,10 +408,23 @@ jobs:
         run: |
           set -euo pipefail
           aws configure set default.s3.addressing_style path
+          # 同时写旧平台目录（windows/linux/arm），保证旧版 dytes / Lite 能升级到新版本。
+          case "$PLATFORM" in
+            windows_x64) legacy="windows" ;;
+            linux_x64) legacy="linux" ;;
+            linux_arm64) legacy="arm" ;;
+            *) legacy="" ;;
+          esac
           for file in upload/*; do
+            name=$(basename "$file")
             aws s3 cp "$file" \
-              "s3://$UPYUN_BUCKET/core/dytes/$VERSION/$PLATFORM/$(basename "$file")" \
+              "s3://$UPYUN_BUCKET/core/dytes/$VERSION/$PLATFORM/$name" \
               --endpoint-url "$UPYUN_ENDPOINT"
+            if [ -n "$legacy" ]; then
+              aws s3 cp "$file" \
+                "s3://$UPYUN_BUCKET/core/dytes/$VERSION/$legacy/$name" \
+                --endpoint-url "$UPYUN_ENDPOINT"
+            fi
           done
 
       - name: Publish latest alias
@@ -421,28 +434,49 @@ jobs:
         run: |
           set -euo pipefail
           aws configure set default.s3.addressing_style path
+          case "$PLATFORM" in
+            windows_x64) legacy="windows" ;;
+            linux_x64) legacy="linux" ;;
+            linux_arm64) legacy="arm" ;;
+            *) legacy="" ;;
+          esac
           # 给 latest 下的每个对象（含 .sha256）设置短缓存，避免 CDN
           # 长时间返回旧产物；最终仍由 purge-cache 主动刷新。
           # macOS runner 对 aws cli 的 cache-control 处理不稳定，保持不带该参数。
-          for file in upload/*; do
-            name=$(basename "$file")
-            if [ "$RUNNER_OS" = "macOS" ]; then
-              aws s3 cp "$file" "s3://$UPYUN_BUCKET/core/dytes/latest/$PLATFORM/$name" \
-                --endpoint-url "$UPYUN_ENDPOINT"
-            else
-              aws s3 cp "$file" "s3://$UPYUN_BUCKET/core/dytes/latest/$PLATFORM/$name" \
-                --endpoint-url "$UPYUN_ENDPOINT" \
-                --cache-control "no-cache, max-age=60"
-            fi
-          done
-          echo "已上传 latest/$PLATFORM"
+          upload_latest() {
+            local dir="$1"
+            for file in upload/*; do
+              name=$(basename "$file")
+              if [ "$RUNNER_OS" = "macOS" ]; then
+                aws s3 cp "$file" "s3://$UPYUN_BUCKET/core/dytes/latest/$dir/$name" \
+                  --endpoint-url "$UPYUN_ENDPOINT"
+              else
+                aws s3 cp "$file" "s3://$UPYUN_BUCKET/core/dytes/latest/$dir/$name" \
+                  --endpoint-url "$UPYUN_ENDPOINT" \
+                  --cache-control "no-cache, max-age=60"
+              fi
+            done
+          }
+          upload_latest "$PLATFORM"
+          if [ -n "$legacy" ]; then
+            upload_latest "$legacy"
+          fi
+          echo "已上传 latest/$PLATFORM${legacy:+（含旧目录 $legacy）}"
 
   build-action:
-    name: Build action (Linux, no GUI)
+    name: Build action (${{ matrix.artifact }}, no GUI)
     needs: preflight
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: dytes-action.bin
+          - os: ubuntu-22.04-arm
+            artifact: dytes-action-arm64.bin
+    runs-on: ${{ matrix.os }}
     environment: product
-    # dytes-action.bin 会被其它仓库直接下载用于 `dytes publish`，因此必须自带
+    # dytes-action*.bin 会被其它仓库直接下载用于 `dytes publish`，因此必须自带
     # 内置 S3 凭据：build.rs 只在编译期看到 UPYUN_* 时才写入，缺一个就会退化成
     # 无凭据构建，第三方仓库发布任何包都会失败。
     env:
@@ -461,14 +495,14 @@ jobs:
           missing=0
           for var in UPYUN_API_KEY UPYUN_API_SECRET; do
             if [ -z "${!var:-}" ]; then
-              echo "::error::$var 未配置：dytes-action.bin 将缺少内置 S3 凭据，其它仓库无法直接 publish"
+              echo "::error::$var 未配置：${{ matrix.artifact }} 将缺少内置 S3 凭据，其它仓库无法直接 publish"
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          echo "S3 凭据已注入，将在编译期内置到 dytes-action.bin"
+          echo "S3 凭据已注入，将在编译期内置到 ${{ matrix.artifact }}"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -488,7 +522,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifact
-          cp target/release/dytes artifact/dytes-action.bin
+          cp target/release/dytes "artifact/${{ matrix.artifact }}"
           ls -l artifact
 
       # build.rs 通过 rustc-env 把 UPYUN_* 写进二进制；这里直接检查产物，
@@ -497,7 +531,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          binary="artifact/dytes-action.bin"
+          binary="artifact/${{ matrix.artifact }}"
           for var in UPYUN_API_KEY UPYUN_API_SECRET; do
             value="${!var:-}"
             if [ -z "$value" ]; then
@@ -509,14 +543,14 @@ jobs:
               exit 1
             fi
           done
-          echo "dytes-action.bin 已内置 S3 凭据"
+          echo "${{ matrix.artifact }} 已内置 S3 凭据"
 
       # 与 GUI Linux 构建保持相同的 glibc 基线，避免 action 资产在旧 runner 上不可用。
       - name: Verify glibc baseline
         shell: bash
         run: |
           set -euo pipefail
-          binary="artifact/dytes-action.bin"
+          binary="artifact/${{ matrix.artifact }}"
           baseline="2.35"
           symbols=$(readelf --version-info "$binary" \
             | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' \
@@ -532,7 +566,7 @@ jobs:
       - name: Upload action artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dytes-action
+          name: dytes-action-${{ matrix.artifact }}
           path: artifact/
           if-no-files-found: error
 
@@ -675,6 +709,7 @@ jobs:
           if-no-files-found: error
 
       # Lite 只进版本化目录，不更新 latest 清单：self-update 仍指向完整版。
+      # 同时写入规范分类 windows_x64 与旧目录 windows，兼容新旧 Lite self-update。
       - name: Upload Lite binary to UpYun S3
         shell: bash
         env:
@@ -683,9 +718,12 @@ jobs:
           set -euo pipefail
           aws configure set default.s3.addressing_style path
           for file in upload/*; do
-            aws s3 cp "$file" \
-              "s3://$UPYUN_BUCKET/core/dytes/$VERSION/windows/$(basename "$file")" \
-              --endpoint-url "$UPYUN_ENDPOINT"
+            name=$(basename "$file")
+            for dir in windows_x64 windows; do
+              aws s3 cp "$file" \
+                "s3://$UPYUN_BUCKET/core/dytes/$VERSION/$dir/$name" \
+                --endpoint-url "$UPYUN_ENDPOINT"
+            done
           done
 
   publish-manifest:
@@ -840,7 +878,7 @@ jobs:
             return 1
           }
 
-          for entry in windows:dytes.exe linux:dytes.bin arm:dytes.arm macos:dytes.app; do
+          for entry in windows_x64:dytes.exe linux_x64:dytes.bin linux_arm64:dytes.arm macos:dytes.app; do
             platform="${entry%%:*}"
             file="${entry#*:}"
             check_status "$base/$version/$platform/$file?t=$(date +%s)"
@@ -852,11 +890,13 @@ jobs:
           check_status "$base/$version/dytes.json?t=$(date +%s)"
 
           echo "检查 Windows Lite（仅版本化路径，不更新 latest）..."
+          check_status "$base/$version/windows_x64/dytes-lite.exe?t=$(date +%s)"
+          check_status "$base/$version/windows_x64/dytes-lite.exe.sha256?t=$(date +%s)"
           check_status "$base/$version/windows/dytes-lite.exe?t=$(date +%s)"
           check_status "$base/$version/windows/dytes-lite.exe.sha256?t=$(date +%s)"
 
           echo "检查 latest 内容与版本化产物一致..."
-          for entry in windows:dytes.exe linux:dytes.bin arm:dytes.arm macos:dytes.app; do
+          for entry in windows_x64:dytes.exe linux_x64:dytes.bin linux_arm64:dytes.arm macos:dytes.app; do
             platform="${entry%%:*}"
             file="${entry#*:}"
             latest_sum=""

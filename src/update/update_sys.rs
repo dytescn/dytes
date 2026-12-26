@@ -116,20 +116,30 @@ pub async fn update_sys_info(
     }
 
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_app_info, &platform)
+    let Some(groups) =
+        crate::utils::platform::select_export_groups(&remote_app_info, &platform)
     else {
         anyhow::bail!("包 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("system/{}", name),
-        &remote_app_info.version,
-        platform_tag,
-    );
+    let exports = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_app_info.version);
     println!("  平台: {}", platform);
-    println!("  导出文件: {:?}", exports);
+    println!(
+        "  平台分类: {}",
+        groups
+            .iter()
+            .map(|group| group.platform.unwrap_or("exports"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  导出文件: {:?}",
+        exports
+            .iter()
+            .map(|item| item.entry.file.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // 声明版本可能滞后于远程实际版本，以远程版本为准判断是否真的需要更新
     if let Ok(Some(lock_version)) = get_package_version_from_lock(&name) {
@@ -151,16 +161,21 @@ pub async fn update_sys_info(
     fs::create_dir_all(&lib_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for entry in exports.values() {
-        let dest_filename = &entry.file;
+    for item in &exports {
+        let dest_filename = &item.entry.file;
         // 平台专用包直接使用清单中的文件名；旧布局按当前系统替换扩展名
-        let remote_filename = if platform_tag.is_some() {
+        let remote_filename = if item.platform.is_some() {
             dest_filename.clone()
         } else {
             match_lib_filename(dest_filename)
         };
 
         // 构建 S3 路径
+        let base_path = crate::utils::platform::remote_base(
+            &format!("system/{}", name),
+            &remote_app_info.version,
+            item.platform,
+        );
         let s3_path = format!("{}{}", base_path, remote_filename);
 
         // 本地目标路径保留 exports 中的子目录（I-23）。
@@ -182,13 +197,13 @@ pub async fn update_sys_info(
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+        let sha256 = item.entry.sha256().or(fallback_sha256).ok_or_else(|| {
             anyhow::anyhow!(
                 "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
                 dest_filename
             )
         })?;
-        if entry.sha256().is_none() {
+        if item.entry.sha256().is_none() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
@@ -256,17 +271,20 @@ pub async fn update_sys_info(
 
     // 5. 构建 loader 数据；init 脚本记录实际位置（包目录）
     let mut loader = Vec::new();
-    for (source, entry) in exports {
-        let dest = &entry.file;
+    for item in &exports {
+        let dest = &item.entry.file;
         let file_name = Path::new(dest)
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
             .unwrap_or_default();
 
         if init_files.contains(&file_name) {
-            loader.push(vec![source.clone(), format!("{}/{}", name, file_name)]);
+            loader.push(vec![
+                item.source.to_string(),
+                format!("{}/{}", name, file_name),
+            ]);
         } else {
-            loader.push(vec![source.clone(), dest.clone()]);
+            loader.push(vec![item.source.to_string(), dest.clone()]);
         }
     }
 

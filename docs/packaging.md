@@ -16,20 +16,22 @@
 | `build`（Linux） | `ubuntu-22.04` | 同上 | `dytes-linux.bin`（上传为 `dytes.bin`） |
 | `build`（Linux ARM64） | `ubuntu-22.04-arm` | 同上 | `dytes-arm.arm`（上传为 `dytes.arm`） |
 | `build`（macOS） | `macos-latest` | 同上 | `dytes-macos.bin`（上传为 `dytes.app`） |
-| `build-action`（Linux） | `ubuntu-22.04` | `cargo build --release --locked`（**无 GUI**） | `dytes-action.bin` |
+| `build-action`（Linux x64） | `ubuntu-22.04` | `cargo build --release --locked`（**无 GUI**） | `dytes-action.bin` |
+| `build-action`（Linux ARM64） | `ubuntu-22.04-arm` | 同上 | `dytes-action-arm64.bin` |
 | `build-windows-lite`（Windows） | `windows-latest` | `cd lite && cargo build --release --locked`（**无 GUI**，rust-win7 工具链） | `dytes-windows-lite.exe` |
 
 四个 GUI 构建在编译前安装 Unix 依赖（Linux 为 `cmake ninja-build pkg-config`、
 `libxkbcommon-dev`、X11 / Wayland、EGL / GL、`libfontconfig1-dev`、
 `libfreetype6-dev`；macOS 为 `cmake ninja pkg-config`），仅用于**编译**。
 
-产物后缀按平台固定：`windows` → `.exe`、桌面 `linux` → `.bin`、
-桌面 Linux ARM64（`arm`）→ `.arm`、`macos` → `.app`；`dytes.json` 的
-`platform-exports` 按同样的平台键声明。
+产物后缀按平台分类固定：`windows_x64` → `.exe`、`linux_x64` → `.bin`、
+`linux_arm64` → `.arm`、`macos` → `.app`；`dytes.json` 的 `platform-exports`
+按规范平台分类（`windows_x64` / `linux_x64` / `linux_arm64` / `macos_x64` /
+`macos_arm64`）声明，历史通用键 `windows` / `linux` / `arm` / `macos` 仍兼容。
 
-动态库后缀同样按平台区分：`windows` → `.dll`、`linux` → `.so`、
-`arm` → `.alib`、`macos` → `.dylib`。所有 dytes 管理的 ARM 动态库统一以
-`.alib` 结尾；FFI 加载与 `update_sys` 兼容历史 `.so` 命名。
+动态库后缀同样按平台区分：`windows*` → `.dll`、`linux*`（x64）→ `.so`、
+`linux_arm64` / `arm` → `.alib`、`macos*` → `.dylib`。所有 dytes 管理的 ARM
+动态库统一以 `.alib` 结尾；FFI 加载与 `update_sys` 兼容历史 `.so` 命名。
 
 发布前的校验：
 
@@ -44,10 +46,12 @@
 产物分发：`core/dytes/<version>/<platform>/`（版本化）、
 `core/dytes/latest/<platform>/`（别名）、`core/dytes/dytes.json`（清单）、
 `latest/version.js`（官网），随后刷新 CDN（见 `purge-cache.yml`）。
-`<platform>` 取 `windows` / `linux` / `arm` / `macos`，ARM64 对应
-`core/dytes/<version>/arm/dytes.arm`。
+`<platform>` 取规范平台分类 `windows_x64` / `linux_x64` / `linux_arm64` / `macos`，
+并同步写入旧目录 `windows` / `linux` / `arm`，兼容旧版 dytes / Lite 自更新；
+Linux ARM64 对应 `core/dytes/<version>/linux_arm64/dytes.arm`。
 
-Windows Lite 只上传到 `core/dytes/<version>/windows/dytes-lite.exe`（+ `.sha256`）
+Windows Lite 上传到 `core/dytes/<version>/windows_x64/dytes-lite.exe`（规范分类）
+与 `core/dytes/<version>/windows/dytes-lite.exe`（旧目录）各一份（含 `.sha256`），
 并进入 GitHub Release，**不进入 `latest` 与清单**。0.2.32 起 Lite 的 `self-update`
 与 `update` 更新自身时固定选择 `dytes-lite.exe`（`IS_LITE` 分支），不会再被完整版
 覆盖；0.2.31 及更早的 Lite 会被替换为完整版，需先手动升级到 0.2.32+。
@@ -81,8 +85,9 @@ Lite 是独立项目 `lite/`，使用 `Fenex/setup-rust-win7`（`1.99.0-win7.1`�
 运行时依赖与 x86_64 Linux 相同（glibc ≥ 2.35、X11 / Wayland、OpenGL、fontconfig）。
 ARM 动态库统一使用 `.alib` 后缀（`libary/<name>.alib`），FFI 加载兼容旧的 `.so`。
 发布时同样执行 `readelf` GLIBC 基线门禁；安装后创建无后缀 `dytes` 命令入口。
-`current_platform()` 在 Linux aarch64 上自动返回 `arm`，因此 `self-update` /
-`update` 会下载 `arm/dytes.arm`，不会误取 x86_64 的 `linux/dytes.bin`。
+`current_platform()` 在 Linux aarch64 上自动返回 `linux_arm64`（统一名称：系统名
+`linux` + 平台芯片 `arm64`），下载时同时兼容旧 `arm` / `linux` 分类回退，因此
+`self-update` / `update` 会下载 ARM64 产物，不会误取 x86_64 的 `linux_x64`。
 
 ### 2.2 Windows
 
@@ -101,6 +106,8 @@ Windows 是“换电脑不能运行”反馈最集中的平台，且两种原因
 | 依赖 | 来源 | 说明 |
 | --- | --- | --- |
 | universal2（arm64 + x86_64） | — | 在 `macos-latest`（Apple Silicon）原生构建 arm64，再交叉构建 x86_64，`lipo` 合并；Intel Mac 与 Apple Silicon 均可运行。`macos-14` 已于 2026-11 退役，不要固定该标签 |
+
+> 也可以按平台分类分别发布 `macos_x64` / `macos_arm64` 产物（dytes 会同时下载命中的 `macos_x64`/`macos` 或 `macos_arm64`/`macos` 分类；旧简写 `mac_x64`/`mac_arm64` 作为别名兼容）；`macos` 通用分类仍推荐用于 universal2。
 | macOS 11+ | 系统 | 两个架构统一 `MACOSX_DEPLOYMENT_TARGET=11.0`，CI 用 `otool -l` 的 `LC_BUILD_VERSION.minos` 校验 |
 | 有效签名 / 公证 | — | 当前未签名、未公证，首次打开会被 Gatekeeper 拦截（“无法验证开发者”） |
 | 动态库 | 不需要 | 仅链接系统框架 |

@@ -102,31 +102,42 @@ pub async fn update_design_info(
     }
 
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_info, &platform)
+    let Some(groups) = crate::utils::platform::select_export_groups(&remote_info, &platform)
     else {
         anyhow::bail!("包 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("{}/{}", remote_dir, name),
-        &remote_info.version,
-        platform_tag,
-    );
 
     // design_soft 是可直接启动的应用：平台专用清单必须带当前平台的可执行后缀。
     if kind == DesignKind::Soft {
-        match crate::utils::platform::validate_platform_exports(exports, &platform) {
-            Ok(()) => {}
-            Err(message) if platform_tag.is_some() => {
-                anyhow::bail!("设计软件 {} 的导出文件与当前平台不匹配: {message}", name)
+        for group in &groups {
+            match crate::utils::platform::validate_platform_exports(group.exports, &platform) {
+                Ok(()) => {}
+                Err(message) if group.platform.is_some() => {
+                    anyhow::bail!("设计软件 {} 的导出文件与当前平台不匹配: {message}", name)
+                }
+                Err(message) => println!("  警告: {message}"),
             }
-            Err(message) => println!("  警告: {message}"),
         }
     }
+    let entries = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_info.version);
     println!("  平台: {}", platform);
-    println!("  导出文件: {:?}", exports);
+    println!(
+        "  平台分类: {}",
+        groups
+            .iter()
+            .map(|group| group.platform.unwrap_or("exports"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  导出文件: {:?}",
+        entries
+            .iter()
+            .map(|item| item.entry.file.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // 2. 安装目录：插件 -> plugins/<name>；设计软件 -> apps/<name>
     let app_dir = get_app_dir();
@@ -136,7 +147,10 @@ pub async fn update_design_info(
         kind.local_dir(),
         name
     );
-    let files: Vec<String> = exports.values().map(|entry| entry.file.clone()).collect();
+    let files: Vec<String> = entries
+        .iter()
+        .map(|item| item.entry.file.clone())
+        .collect();
 
     // 3. 版本比较：锁文件版本不低于远程版本时跳过
     if !force {
@@ -163,24 +177,29 @@ pub async fn update_design_info(
     fs::create_dir_all(&package_dir)?;
     println!("  安装目录: {}", package_dir);
 
-    // 4. 下载导出文件
-    for entry in exports.values() {
-        let dest_filename = &entry.file;
+    // 4. 下载导出文件（当前平台匹配的全部分类）
+    for item in &entries {
+        let dest_filename = &item.entry.file;
         if dest_filename.contains('/') || dest_filename.contains('\\') {
             anyhow::bail!("不支持的导出路径（只允许文件名）: {}", dest_filename);
         }
 
+        let base_path = crate::utils::platform::remote_base(
+            &format!("{}/{}", remote_dir, name),
+            &remote_info.version,
+            item.platform,
+        );
         let s3_file = format!("{}{}", base_path, dest_filename);
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
+        let sha256 = item.entry.sha256().or(fallback_sha256).ok_or_else(|| {
             anyhow::anyhow!(
                 "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
                 dest_filename
             )
         })?;
-        if entry.sha256().is_none() {
+        if item.entry.sha256().is_none() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
@@ -220,8 +239,8 @@ pub async fn update_design_info(
     if kind == DesignKind::Plugin {
         let lib_dir = format!("{}/libary", app_dir.trim_end_matches('/'));
         fs::create_dir_all(&lib_dir)?;
-        for entry in exports.values() {
-            let dest_filename = &entry.file;
+        for item in &entries {
+            let dest_filename = &item.entry.file;
             let lower = dest_filename.to_ascii_lowercase();
             if lower.ends_with(".dll")
                 || lower.ends_with(".so")
@@ -253,8 +272,8 @@ pub async fn update_design_info(
 
     // 8. 写锁文件
     let mut loader = Vec::new();
-    for (source, entry) in exports {
-        loader.push(vec![source.clone(), entry.file.clone()]);
+    for item in &entries {
+        loader.push(vec![item.source.to_string(), item.entry.file.clone()]);
     }
     update_package_in_lock(
         remote_info.uuid.as_deref(),
@@ -382,7 +401,7 @@ fn verify_mcp_libraries(package_dir: &str, app_dir: &str) -> Result<()> {
 fn verify_mcp_library(app_dir: &str, library: &str, expected_uuid: &str) -> Result<()> {
     let platform = crate::utils::platform::current_platform();
     // arm 平台统一使用 `.alib`，同时兼容按 `.so` 发布的历史包。
-    let exts: &[&str] = match platform.as_str() {
+    let exts: &[&str] = match crate::utils::platform::platform_family(&platform) {
         "windows" => &["dll"],
         "macos" => &["dylib"],
         "arm" => &["alib", "so"],

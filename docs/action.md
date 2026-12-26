@@ -7,7 +7,7 @@
 | runner | 资产 |
 | --- | --- |
 | Linux（x64） | `dytes-action.bin`（无 GUI） |
-| Linux（ARM64） | `dytes-arm.arm`（带 GUI 的发布产物，CLI 用法相同） |
+| Linux（ARM64） | `dytes-action-arm64.bin`（无 GUI，支持 Linux ARM64 runner） |
 | Windows | `dytes-windows.exe` |
 | macOS | `dytes-macos.bin` |
 
@@ -31,13 +31,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check package
-        uses: dytescn/dytes@v0.2.34
+        uses: dytescn/dytes@v0.3.14
         with:
           command: check
           dir: .
 
       - name: Publish
-        uses: dytescn/dytes@v0.2.34
+        uses: dytescn/dytes@v0.3.14
         with:
           command: publish
           dir: .
@@ -58,7 +58,7 @@ jobs:
 
 ```yaml
       - name: Preview
-        uses: dytescn/dytes@v0.2.34
+        uses: dytescn/dytes@v0.3.14
         with:
           command: publish
           args: --dry-run
@@ -70,7 +70,7 @@ jobs:
 
 ```yaml
       - name: Publish Linux
-        uses: dytescn/dytes@v0.2.34
+        uses: dytescn/dytes@v0.3.14
         with:
           command: publish
           args: --platform linux
@@ -107,7 +107,7 @@ jobs:
 
 ```yaml
       - name: Publish
-        uses: dytescn/dytes@v0.2.34
+        uses: dytescn/dytes@v0.3.14
         with:
           command: publish
         env:
@@ -133,6 +133,5 @@ dytes publish
 ```
 
 `dytes-action.bin` 是无 GUI 的 Linux x64 构建，只支持 `ubuntu-latest`（或兼容的
-x64 Linux runner）；ARM64 runner 使用 `dytes-arm.arm`（带 GUI 的构建，`--gui`
-相关功能仍依赖桌面会话）。`dytes-action.bin` 只上传到 GitHub
+x64 Linux runner）；ARM64 runner 使用 `dytes-action-arm64.bin`（无 GUI 构建）。`dytes-action.bin` 只上传到 GitHub
 Release，不写入 S3 自更新清单。

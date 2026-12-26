@@ -313,7 +313,16 @@ fn parse_use_ai(value: &Value) -> Option<bool> {
     }
 }
 
-/// 选择导出表并校验每个导出文件；返回“远程文件名 -> 本地路径”。
+/// 从导出条目中取出远程目标文件名（兼容旧格式字符串与 `{ file, sha256 }` 对象）。
+fn export_target(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(file) => Some(file.as_str()),
+        Value::Object(map) => map.get("file").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+/// 选择当前平台匹配的全部分类导出表并校验每个导出文件；返回“远程文件名 -> 本地路径”。
 fn check_exports(
     report: &mut CheckReport,
     dir: &Path,
@@ -325,48 +334,62 @@ fn check_exports(
         .and_then(Value::as_object)
         .filter(|map| !map.is_empty());
 
-    let exports = match platform_exports {
-        Some(map) => match map.get(platform).and_then(Value::as_object) {
-            Some(exports) => Some(exports),
-            None => {
+    let mut export_maps: Vec<&serde_json::Map<String, Value>> = Vec::new();
+    match platform_exports {
+        Some(map) => {
+            // 与下载端一致：按平台分类优先级收集所有命中的分类
+            // （例如 mac_x64 同时匹配 mac_x64 与 macos）。
+            for category in crate::utils::platform::platform_categories(platform) {
+                if let Some(exports) = map.get(&category).and_then(Value::as_object) {
+                    export_maps.push(exports);
+                }
+            }
+            if export_maps.is_empty() {
                 report.fail("当前平台导出", format!("platform-exports 缺少 {platform}"));
                 return HashMap::new();
             }
-        },
-        None => manifest.get("exports").and_then(Value::as_object),
-    };
+        }
+        None => {
+            if let Some(exports) = manifest.get("exports").and_then(Value::as_object) {
+                export_maps.push(exports);
+            } else {
+                report.fail("exports 非空", "<缺失>");
+                return HashMap::new();
+            }
+        }
+    }
 
-    let Some(exports) = exports else {
-        report.fail("exports 非空", "<缺失>");
-        return HashMap::new();
-    };
-    report.record(
-        "exports 非空",
-        !exports.is_empty(),
-        format!("{} 个", exports.len()),
-    );
+    let total: usize = export_maps.iter().map(|exports| exports.len()).sum();
+    report.record("exports 非空", total > 0, format!("{} 个", total));
 
     let mut targets = HashMap::new();
-    for (local, remote) in exports {
-        let Some(remote) = remote.as_str() else {
-            report.fail(format!("exports 文件名合法: {local}"), "映射目标不是字符串");
-            continue;
-        };
-        if remote.contains('/') || remote.contains('\\') {
-            report.fail(
-                format!("exports 文件名合法: {remote}"),
-                "只能是不带目录的文件名",
-            );
-            continue;
-        }
+    for exports in export_maps {
+        for (local, remote_value) in exports {
+            let Some(remote) = export_target(remote_value) else {
+                report.fail(
+                    format!("exports 文件名合法: {local}"),
+                    "映射目标不是字符串或 { file } 对象",
+                );
+                continue;
+            };
+            if remote.contains('/') || remote.contains('\\') {
+                report.fail(
+                    format!("exports 文件名合法: {remote}"),
+                    "只能是不带目录的文件名",
+                );
+                continue;
+            }
 
-        let path = dir.join(local.trim_start_matches("./"));
-        report.record(
-            format!("exports 文件存在: {local}"),
-            path.is_file(),
-            path.display().to_string(),
-        );
-        targets.insert(remote.trim_start_matches("./").to_string(), path);
+            let path = dir.join(local.trim_start_matches("./"));
+            report.record(
+                format!("exports 文件存在: {local}"),
+                path.is_file(),
+                path.display().to_string(),
+            );
+            targets
+                .entry(remote.trim_start_matches("./").to_string())
+                .or_insert(path);
+        }
     }
     targets
 }

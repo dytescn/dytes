@@ -428,21 +428,27 @@ fn rehearse(
         .map_err(|e| DytesError::failed(format!("写入演练清单失败: {e}")))?;
     report.pass("清单已写入演练目录", manifest_path.display().to_string());
 
-    // 2. 选择平台导出。`--manifest-only` 允许没有产物。
+    // 2. 选择平台导出（当前平台匹配的全部分类）。`--manifest-only` 允许没有产物。
     let mut loader: Vec<Vec<String>> = Vec::new();
-    let mut exports = Vec::new();
-    if !manifest_only {
-        match platform::select_exports(&outcome.config, &outcome.platform) {
-            Some((selected, _)) => exports = selected.iter().collect(),
-            None => report.fail(
-                "当前平台导出",
-                format!("platform-exports 缺少 {}", outcome.platform),
-            ),
+    let entries = if manifest_only {
+        Vec::new()
+    } else {
+        match platform::select_export_groups(&outcome.config, &outcome.platform) {
+            Some(groups) => platform::export_entries(&groups),
+            None => {
+                report.fail(
+                    "当前平台导出",
+                    format!("platform-exports 缺少 {}", outcome.platform),
+                );
+                Vec::new()
+            }
         }
-    }
+    };
 
     let mut seen_dest = HashSet::new();
-    for (source, entry) in exports {
+    for item in &entries {
+        let source = item.source;
+        let entry = item.entry;
         let dest = &entry.file;
         let dest_path = Path::new(dest);
         let label = format!("导出文件 {}", dest);
@@ -485,7 +491,7 @@ fn rehearse(
             report.fail(label, format!("复制失败: {error}"));
             continue;
         }
-        loader.push(vec![source.clone(), entry.file.clone()]);
+        loader.push(vec![source.to_string(), entry.file.clone()]);
         files.push(json!({
             "source": source,
             "target": target,
@@ -501,23 +507,15 @@ fn rehearse(
     // `init` 记录的是安装后的文件名（例如 `./setup.json`），不一定对应包内
     // 同名路径：web / 设计包通常用 `exports` 把 `./src/setup.json` 映射为
     // `setup.json`。先按 basename 在导出目标中查找，找不到再回退到包内路径。
-    let init_exports: HashMap<String, String> = if manifest_only {
-        HashMap::new()
-    } else {
-        platform::select_exports(&outcome.config, &outcome.platform)
-            .map(|(selected, _)| {
-                selected
-                    .iter()
-                    .filter_map(|(source, entry)| {
-                        Path::new(&entry.file)
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .map(|name| (name.to_string(), source.clone()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+    let init_exports: HashMap<String, String> = entries
+        .iter()
+        .filter_map(|item| {
+            Path::new(&item.entry.file)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| (name.to_string(), item.source.to_string()))
+        })
+        .collect();
     let mut seen_init = HashSet::new();
     for script in &outcome.config.init {
         let path = Path::new(script);
@@ -686,14 +684,14 @@ fn is_safe_relative(path: &Path) -> bool {
         })
 }
 
-/// 校验和同时兼容 `dest` 与 `<platform>/dest` 两种键。
+/// 校验和同时兼容当前平台全部分类前缀（`<category>/dest`）与 `dest` 键。
 fn checksum_for<'a>(
     outcome: &'a CheckOutcome,
     key: &str,
 ) -> Option<&'a crate::utils::checksum::FileChecksum> {
-    outcome
-        .config
-        .checksums
-        .get(&format!("{}/{}", outcome.platform, key))
-        .or_else(|| outcome.config.checksums.get(key))
+    crate::utils::checksum::find_checksum_for_platform(
+        key,
+        &outcome.config.checksums,
+        &outcome.platform,
+    )
 }

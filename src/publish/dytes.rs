@@ -436,11 +436,15 @@ fn upload_large_file(path: &Path, sha256: &str, size: u64, bucket: &str) -> Resu
     result
 }
 
-/// checksum 键：平台专属导出使用 `<platform>/<file>`；共用 `exports` 的
-/// 对象不区分平台，直接使用 `<file>`，避免跨平台读到陈旧校验值（I-31）。
-pub fn checksum_key(platform: &str, platform_tag: Option<&str>, file: &str) -> String {
-    if platform_tag.is_some() {
-        format!("{}/{}", platform, file)
+/// checksum 键：平台专属导出使用清单实际命中的 `<platform_tag>/<file>` 前缀；
+/// 共用 `exports` 的对象不区分平台，直接使用 `<file>`，避免跨平台读到陈旧校验值（I-31）。
+///
+/// 注意使用命中的 `platform_tag`（例如旧清单回退到 `windows` 或 `macos`），
+/// 而不是当前检测到的主分类（例如 `win_x64` / `mac_x64`），确保远程路径与
+/// checksums 前缀一致。
+pub fn checksum_key(_platform: &str, platform_tag: Option<&str>, file: &str) -> String {
+    if let Some(tag) = platform_tag {
+        format!("{}/{}", tag, file)
     } else {
         file.to_string()
     }

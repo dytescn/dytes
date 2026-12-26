@@ -333,12 +333,13 @@ mod windows {
             let config = self_update::fetch_s3_versioned_manifest(&version)
                 .await
                 .unwrap_or(manifest);
-            let entry = self_update::binary_entry(&config, "windows")?;
+            let (entry, matched_platform) = self_update::binary_entry(&config, "windows_x64")?;
             let binary = entry.file.clone();
+            let platform = matched_platform.unwrap_or("windows_x64");
             log.line(format!("在线版本: v{version}（{binary}）"));
-            self_update::download_s3_binary(&version, "windows", &binary, entry.sha256(), temp)
+            self_update::download_s3_binary(&version, platform, &binary, entry.sha256(), temp)
                 .await?;
-            self_update::verify_s3_checksum(&version, "windows", &binary, temp).await?;
+            self_update::verify_s3_checksum(&version, platform, &binary, temp).await?;
             log.line("SHA-256 校验通过");
             Ok((version, "online"))
         })

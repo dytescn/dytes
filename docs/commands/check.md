@@ -21,7 +21,7 @@ dytes check [<dir>] [--type <type>] [--platform <platform>] [--manifest-only] [-
 | --- | --- | --- |
 | `[DIR]` | 包目录，默认当前目录 | 已实现 |
 | `--type <type>` | 只接受指定类型；不一致返回 `3` | 已实现 |
-| `--platform <platform>` | 选择 `platform-exports`，默认当前平台 | 已实现 |
+| `--platform <platform>` | 选择 `platform-exports` 的平台分类（如 `macos_x64`、`windows`），默认当前平台；同时校验该平台全部命中分类 | 已实现 |
 | `--manifest-only` | 允许没有 exports 的仅清单包 | 已实现 |
 | `--json` | JSON 输出 | 已实现 |
 
@@ -32,7 +32,7 @@ dytes check [<dir>] [--type <type>] [--platform <platform>] [--manifest-only] [-
 3. `--type` 与清单 `type` 比较，不一致返回 `3`。
 4. 逐项校验：
    - 普通包：
-     - 当前平台导出表存在且非空；
+     - 当前平台匹配的全部分类导出表（如 `macos_x64` 同时匹配 `macos_x64`（及旧简写 `mac_x64`）与 `macos`）存在且非空；
      - 每个导出源文件存在；
    - 设计插件：
      - `name` / `version` / `type` 合法；

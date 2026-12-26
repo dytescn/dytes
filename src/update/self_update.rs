@@ -138,21 +138,28 @@ fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// 返回 dytes 二进制条目及实际命中的平台分类（用于拼接 S3 下载路径）。
 pub(crate) fn binary_entry<'a>(
     config: &'a DytesConfig,
     platform: &str,
-) -> Result<&'a ExportEntry> {
-    let Some((exports, _)) = platform::select_exports(config, platform) else {
+) -> Result<(&'a ExportEntry, Option<&'a str>)> {
+    let Some(groups) = platform::select_export_groups(config, platform) else {
         bail!("dytes 未发布平台 {platform}");
     };
-    exports
-        .values()
-        .find(|entry| {
-            let lower = entry.file.to_ascii_lowercase();
-            lower.ends_with(".exe") || !lower.contains('.')
-        })
-        .or_else(|| exports.values().next())
-        .context("dytes 清单没有导出文件")
+    for group in groups {
+        if let Some(entry) = group
+            .exports
+            .values()
+            .find(|entry| {
+                let lower = entry.file.to_ascii_lowercase();
+                lower.ends_with(".exe") || !lower.contains('.')
+            })
+            .or_else(|| group.exports.values().next())
+        {
+            return Ok((entry, group.platform));
+        }
+    }
+    bail!("dytes 清单没有导出文件")
 }
 
 #[cfg(unix)]
@@ -269,10 +276,14 @@ pub async fn run(check: bool, force: bool, json_output: bool) -> Result<SelfUpda
 
     println!("更新 dytes: v{current} -> v{latest}（{platform}）");
 
-    let entry = binary_entry(&config, &platform)?;
+    let (entry, matched_platform) = binary_entry(&config, &platform)?;
     let binary = entry.file.clone();
-    let key = download_s3_binary(&latest, &platform, &binary, entry.sha256(), &temp).await?;
-    verify_s3_checksum(&latest, &platform, &binary, &temp).await?;
+    // 清单只提供通用平台分类（例如 macOS 用 `macos`）时，S3 路径与 .sha256
+    // 必须使用实际命中的分类键，而不是检测到的主分类。
+    let download_platform = matched_platform.unwrap_or(platform.as_str());
+    let key =
+        download_s3_binary(&latest, download_platform, &binary, entry.sha256(), &temp).await?;
+    verify_s3_checksum(&latest, download_platform, &binary, &temp).await?;
 
     set_executable(&temp)?;
     replace_binary(&temp, &target)?;
@@ -322,9 +333,19 @@ mod tests {
     #[test]
     fn picks_platform_binary() {
         let config = manifest();
-        assert_eq!(binary_entry(&config, "windows").unwrap().file, "dytes.exe");
-        assert_eq!(binary_entry(&config, "linux").unwrap().file, "dytes.bin");
-        assert_eq!(binary_entry(&config, "macos").unwrap().file, "dytes.app");
+        let (entry, tag) = binary_entry(&config, "windows").unwrap();
+        assert_eq!(entry.file, "dytes.exe");
+        assert_eq!(tag, Some("windows"));
+        let (entry, tag) = binary_entry(&config, "linux").unwrap();
+        assert_eq!(entry.file, "dytes.bin");
+        assert_eq!(tag, Some("linux"));
+        let (entry, tag) = binary_entry(&config, "macos").unwrap();
+        assert_eq!(entry.file, "dytes.app");
+        assert_eq!(tag, Some("macos"));
+        // 新平台分类回退到清单中的通用 macos 分类
+        let (entry, tag) = binary_entry(&config, "mac_x64").unwrap();
+        assert_eq!(entry.file, "dytes.app");
+        assert_eq!(tag, Some("macos"));
     }
 
     #[test]

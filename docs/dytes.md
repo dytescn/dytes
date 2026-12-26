@@ -120,28 +120,73 @@ tests/             集成测试
   在线更新下载到 `.dytes/env/`，再在 `.dytes/` 内演练安装并生成锁文件。
 - **self-update**：读取 `core/dytes` 清单，下载并用 `.sha256` 校验后替换自身。
 
-## 6. 平台
+## 6. 平台与平台分类
 
-当前平台由 `DYTES_PLATFORM` / `PIKSEL_PLATFORM` 或系统决定；
-`Win32`、`darwin`、`osx` 等别名归一化为 `windows` / `macos`，
-`arm64` / `aarch64` 归一化为 `arm`。桌面 Linux ARM64 自动识别为 `arm`，
-其他平台仍为 `windows` / `linux` / `macos`。
-发布与安装按 `platform-exports` 选择文件，未配置时回退 `exports`。
+dytes 明确统一两套名称：
 
-产物后缀按平台与用途固定：
+- **系统名称**：`windows`、`linux`、`macos`；
+- **平台芯片（架构）**：`x64`、`arm64`。
 
-| 平台 | 可执行产物 | 动态库 | 说明 |
+平台分类统一使用 `<系统名称>_<平台芯片>`：
+
+| 平台分类 | 系统名称 | 平台芯片 | 兼容回退分类（按顺序） |
 | --- | --- | --- | --- |
-| `windows` | `.exe` | `.dll` | Windows（含 Windows on ARM） |
-| `linux` | `.bin` | `.so` | x86_64 桌面 Linux |
-| `arm` | `.arm` | `.alib` | 桌面 Linux ARM64（aarch64） |
-| `macos` | `.app` | `.dylib` | universal2（Apple Silicon 与 Intel） |
+| `windows_x64` | `windows` | `x64` | `win_x64`、`windows` |
+| `windows_arm64` | `windows` | `arm64` | `win_arm64`、`windows` |
+| `linux_x64` | `linux` | `x64` | `linux` |
+| `linux_arm64` | `linux` | `arm64` | `arm`、`linux` |
+| `macos_x64` | `macos` | `x64` | `mac_x64`、`macos` |
+| `macos_arm64` | `macos` | `arm64` | `mac_arm64`、`macos` |
 
-**ARM 动态库规范**：所有由 dytes 管理的 `arm` 平台动态库统一以 `.alib` 结尾
-（例如 `info_lib.alib`），用于 `sys` 包发布、安装到 `libary/` 以及 FFI 加载。
-为兼容早期按 `.so` 发布的包，`libary/` 查找顺序为 `.alib` → `.so`；
+当前平台由 `DYTES_PLATFORM` / `PIKSEL_PLATFORM` 或系统（OS + CPU 架构）决定；
+未显式指定时按上表输出规范平台分类，例如 Intel Mac 输出 `macos_x64`。
+
+历史通用平台名 `windows` / `linux` / `macos` 仍有效，显式指定时只匹配自身
+（例如 `--platform macos` 只匹配 `macos` 通用分类，适合 universal2 产物）；
+`win_x64` / `mac_x64` 等简写作为输入别名归一化为规范分类名
+`windows_x64` / `macos_x64`。其它别名：`Win32` / `win` → `windows`，
+`darwin` / `osx` / `mac` → `macos`，`x86_64-apple-darwin` / `macos_x86_64` →
+`macos_x64`，`aarch64-apple-darwin` / `macos_aarch64` → `macos_arm64`，
+`x86_64-unknown-linux-gnu` / `linux_x86_64` → `linux_x64`，
+`aarch64-unknown-linux-gnu` / `linux_aarch64` → `linux_arm64`；
+未带系统的 `arm` / `arm64` / `aarch64` 统一按 Linux ARM64（`linux_arm64`）处理，
+并回退旧 `arm` / `linux` 清单分类。`x86_64` / `amd64` 统一视为芯片 `x64`，
+`aarch64` / `arm64` 统一视为芯片 `arm64`。
+
+**更新下载支持该平台的所有文件分类**：当 `platform-exports` 非空时，dytes 按
+平台分类顺序（架构专用在前、通用回退在后）收集所有命中的分类并一起下载，同一
+目标文件由高优先级分类覆盖低优先级分类。例如 `macos_x64` 主机同时匹配
+`macos_x64`、`mac_x64`（旧简写分类）与 `macos`（通用分类），命中的分类中的文件
+都会下载：
+
+```json
+"platform-exports": {
+  "macos":       { "./res/common.json": "common.json" },
+  "macos_x64":   { "./bin/piksel-x64": "piksel.app" },
+  "macos_arm64": { "./bin/piksel-arm64": "piksel.app" }
+}
+```
+
+Intel Mac（`macos_x64`）会下载 `macos_x64` 与 `macos` 两个分类的文件；Apple
+Silicon（`macos_arm64`）会下载 `macos_arm64` 与 `macos` 的文件。
+`platform-exports` 为空时回退顶层 `exports`。`check` / `test` 同样校验所有命中的
+分类；`publish` 按最高优先级命中分类发布，并以实际命中的平台分类作为远程路径与
+checksums 前缀。`platform-exports` 没有任何命中分类时报 `未发布平台 <平台>`。
+
+产物后缀按平台分类与用途固定：
+
+| 平台分类 | 可执行产物 | 动态库 | 说明 |
+| --- | --- | --- | --- |
+| `windows` / `windows_x64` / `windows_arm64` | `.exe` | `.dll` | Windows |
+| `linux` / `linux_x64` | `.bin` | `.so` | x86_64 桌面 Linux |
+| `linux_arm64` / `arm` | `.arm` | `.alib` | 桌面 Linux ARM64 |
+| `macos` / `macos_x64` / `macos_arm64` | `.app` | `.dylib` | macOS（`macos` 可用于 universal2） |
+
+**ARM 动态库规范**：所有由 dytes 管理的 `linux_arm64` / `arm` 平台动态库统一以
+`.alib` 结尾（例如 `info_lib.alib`），用于 `sys` 包发布、安装到 `libary/` 以及
+FFI 加载。为兼容早期按 `.so` 发布的包，`libary/` 查找顺序为 `.alib` → `.so`；
 `update_sys` 在无平台目录的旧布局下会把 `.so` / `.alib` 归一化为 `.alib`。
-Windows ARM 与 macOS Apple Silicon 不是 `arm` 平台，仍分别使用 `.dll` / `.dylib`。
+Windows ARM 与 macOS Apple Silicon 不是 Linux `arm` 平台，仍分别使用 `.dll` / `.dylib`。
 
 ## 7. 约束
 

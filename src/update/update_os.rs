@@ -23,20 +23,30 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         .with_context(|| format!("解析 {}/dytes.json 失败", name))?;
 
     let platform = crate::utils::platform::current_platform();
-    let Some((exports, platform_tag)) =
-        crate::utils::platform::select_exports(&remote_app_info, &platform)
+    let Some(groups) =
+        crate::utils::platform::select_export_groups(&remote_app_info, &platform)
     else {
         anyhow::bail!("包 {} 未发布平台 {}", name, platform);
     };
-    let base_path = crate::utils::platform::remote_base(
-        &format!("core/{}", name),
-        &remote_app_info.version,
-        platform_tag,
-    );
+    let exports = crate::utils::platform::export_entries(&groups);
 
     println!("  远程版本: {}", remote_app_info.version);
     println!("  平台: {}", platform);
-    println!("  导出文件: {:?}", exports);
+    println!(
+        "  平台分类: {}",
+        groups
+            .iter()
+            .map(|group| group.platform.unwrap_or("exports"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  导出文件: {:?}",
+        exports
+            .iter()
+            .map(|item| item.entry.file.as_str())
+            .collect::<Vec<_>>()
+    );
 
     // 声明版本可能滞后于远程实际版本，以远程版本为准判断是否真的需要更新
     if let Ok(Some(lock_version)) = get_package_version_from_lock(&name) {
@@ -48,8 +58,8 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
                 println!("  已是最新版本 (v{})，跳过下载", local);
                 // 兼容旧安装：下载时未设置执行位的 core 产物在此补一次。
                 let app_dir = get_app_dir();
-                for entry in exports.values() {
-                    let path = format!("{}/{}", app_dir.trim_end_matches('/'), entry.file);
+                for item in &exports {
+                    let path = format!("{}/{}", app_dir.trim_end_matches('/'), item.entry.file);
                     let _ = executable::ensure_executable_if_binary(Path::new(&path));
                 }
                 return Ok(());
@@ -62,8 +72,13 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     fs::create_dir_all(&app_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    for entry in exports.values() {
-        let dest_filename = &entry.file;
+    for item in &exports {
+        let dest_filename = &item.entry.file;
+        let base_path = crate::utils::platform::remote_base(
+            &format!("core/{}", name),
+            &remote_app_info.version,
+            item.platform,
+        );
         let s3_path = format!("{}{}", base_path, dest_filename);
 
         // 下载到 ./{文件名}，确保路径正确
@@ -72,13 +87,13 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256);
+        let sha256 = item.entry.sha256().or(fallback_sha256);
         if sha256.is_none() {
             println!(
                 "  清单条目与 checksums 均缺少 sha256，尝试按旧普通路径下载: {}",
                 s3_path
             );
-        } else if entry.sha256().is_none() {
+        } else if item.entry.sha256().is_none() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
@@ -121,8 +136,8 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
     // 4. 构建 loader 数据
     let mut loader = Vec::new();
-    for (source, entry) in exports {
-        loader.push(vec![source.clone(), entry.file.clone()]);
+    for item in &exports {
+        loader.push(vec![item.source.to_string(), item.entry.file.clone()]);
     }
 
     // 5. 写入锁文件 - 使用 utils::lock

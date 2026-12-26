@@ -126,19 +126,33 @@ pub fn verify_file(path: &Path, expected: &FileChecksum) -> Result<()> {
     Ok(())
 }
 
-/// 按当前平台查找 checksum：优先 `<platform>/<key>`，回退旧清单的 `<key>`。
+/// 按指定平台分类查找 checksum：依次尝试该平台的全部分类前缀，最后回退旧清单的 `<key>`。
 ///
-/// Linux / macOS 可能发布同名产物（例如 `cyctron`），新清单使用平台前缀
-/// 区分；旧清单没有前缀时仍然兼容。下载端在清单条目缺少 `sha256` 时
-/// 也用它回退到 `checksums`（见 #48）。
+/// 例如 `macos_x64` 会依次查找 `macos_x64/<key>`、`mac_x64/<key>`、`macos/<key>`、`<key>`。
+/// Linux / macOS 可能发布同名产物（例如 `cyctron`），新清单使用平台前缀区分；
+/// 旧清单没有前缀时仍然兼容。
+pub fn find_checksum_for_platform<'a>(
+    key: &str,
+    checksums: &'a std::collections::HashMap<String, FileChecksum>,
+    platform: &str,
+) -> Option<&'a FileChecksum> {
+    for category in crate::utils::platform::platform_categories(platform) {
+        if let Some(found) = checksums.get(&format!("{category}/{key}")) {
+            return Some(found);
+        }
+    }
+    checksums.get(key)
+}
+
+/// 按当前平台查找 checksum：优先匹配平台分类前缀，回退旧清单的 `<key>`。
+///
+/// 下载端在清单条目缺少 `sha256` 时也用它回退到 `checksums`（见 #48）。
 pub fn find_checksum<'a>(
     key: &str,
     checksums: &'a std::collections::HashMap<String, FileChecksum>,
 ) -> Option<&'a FileChecksum> {
     let platform = crate::utils::platform::current_platform();
-    checksums
-        .get(&format!("{}/{}", platform, key))
-        .or_else(|| checksums.get(key))
+    find_checksum_for_platform(key, checksums, &platform)
 }
 
 /// 若远端清单包含该文件的 checksum，则校验；旧包没有 checksums 时保持兼容。

@@ -71,15 +71,17 @@ cargo build --release --features gui
 - Windows / Linux / Linux ARM64 / macOS 四个带 GUI 的发布构建；
 - 1 个 Windows Lite（无 GUI）构建：`dytes-windows-lite.exe`，构建 `lite/` 独立项目，
   使用 rust-win7 工具链，目标 Windows 7 兼容；不链接 Slint / OpenGL / aws-sdk；
-- 1 个 Linux 无 GUI 的 Action 构建。
+- 2 个 Linux 无 GUI 的 Action 构建（x64 与 ARM64）。
 
-发布产物后缀按平台固定：Windows `.exe`、桌面 Linux `.bin`、Linux ARM64 `.arm`、
-macOS `.app`，并在 `dytes.json` 的 `platform-exports` 中按 `windows` / `linux` /
-`arm` / `macos` 声明。
+发布产物后缀按平台分类固定：`windows_x64` `.exe`、`linux_x64` `.bin`、
+`linux_arm64` `.arm`、`macos` `.app`，并在 `dytes.json` 的 `platform-exports` 中按
+规范平台分类（`windows_x64` / `linux_x64` / `linux_arm64` / `macos_x64` /
+`macos_arm64`）声明，同时保留旧目录/别名兼容旧客户端。
 
-Lite 版本只发布到版本化目录与 GitHub Release（`core/dytes/<version>/windows/dytes-lite.exe`），
-不进入 `latest` 清单。0.2.32 起 Lite 的 `self-update` 与 `update` 更新自身时固定下载
-`dytes-lite.exe`，不会再被完整版覆盖；0.2.31 及更早的 Lite 仍会被替换为完整版，需先手动升级。
+Lite 版本只发布到版本化目录与 GitHub Release（`core/dytes/<version>/windows_x64/dytes-lite.exe`，
+同时保留旧目录 `core/dytes/<version>/windows/dytes-lite.exe`），不进入 `latest` 清单。
+0.2.32 起 Lite 的 `self-update` 与 `update` 更新自身时固定下载 `dytes-lite.exe`，
+不会再被完整版覆盖；0.2.31 及更早的 Lite 仍会被替换为完整版，需先手动升级。
 `dytes setup` 与双击安装在 Lite 版本中同样可用；Lite 不提供 `publish` / `check` / `test` 与 `--gui`。
 
 各平台产物的系统依赖（glibc / VC++ 运行库 / 最低 Windows 版本 / macOS 架构）与

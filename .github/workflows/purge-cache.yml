@@ -57,10 +57,18 @@ jobs:
           paths=(
             "core/dytes/dytes.json"
             "core/dytes/latest/version.js"
+            "core/dytes/latest/windows_x64/dytes.exe"
+            "core/dytes/latest/windows_x64/dytes.exe.sha256"
             "core/dytes/latest/windows/dytes.exe"
             "core/dytes/latest/windows/dytes.exe.sha256"
+            "core/dytes/latest/linux_x64/dytes.bin"
+            "core/dytes/latest/linux_x64/dytes.bin.sha256"
             "core/dytes/latest/linux/dytes.bin"
             "core/dytes/latest/linux/dytes.bin.sha256"
+            "core/dytes/latest/linux_arm64/dytes.arm"
+            "core/dytes/latest/linux_arm64/dytes.arm.sha256"
+            "core/dytes/latest/arm/dytes.arm"
+            "core/dytes/latest/arm/dytes.arm.sha256"
             "core/dytes/latest/macos/dytes.app"
             "core/dytes/latest/macos/dytes.app.sha256"
           )

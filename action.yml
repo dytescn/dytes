@@ -43,7 +43,7 @@ runs:
         case "${{ runner.os }}" in
           Linux)
             if [ "${{ runner.arch }}" = "ARM64" ]; then
-              asset="dytes-arm.arm"
+              asset="dytes-action-arm64.bin"
             else
               asset="dytes-action.bin"
             fi

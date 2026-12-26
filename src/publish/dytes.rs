@@ -668,22 +668,31 @@ pub fn publish_with_options(
         match read_object_text(bucket, key) {
             Ok(Some(text)) => {
                 if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                    if let Some(existing) = value.get("checksums").and_then(Value::as_object) {
-                        for (name, checksum) in existing {
-                            if merged_checksums.contains_key(name) {
-                                continue;
-                            }
-                            if let Ok(checksum) =
-                                serde_json::from_value::<FileChecksum>(checksum.clone())
-                            {
-                                merged_checksums.insert(name.clone(), checksum);
+                    let remote_version = value.get("version").and_then(Value::as_str);
+                    if remote_version != Some(version.as_str()) {
+                        println!(
+                            "  跳过合并不同版本清单: {} (remote={})",
+                            key,
+                            remote_version.unwrap_or("?")
+                        );
+                    } else {
+                        if let Some(existing) = value.get("checksums").and_then(Value::as_object) {
+                            for (name, checksum) in existing {
+                                if merged_checksums.contains_key(name) {
+                                    continue;
+                                }
+                                if let Ok(checksum) =
+                                    serde_json::from_value::<FileChecksum>(checksum.clone())
+                                {
+                                    merged_checksums.insert(name.clone(), checksum);
+                                }
                             }
                         }
-                    }
-                    // 合并其他平台已发布的 platform-exports / exports sha256
-                    // （dytes#49）。当前平台由本次发布结果覆盖。
-                    if merge_remote_export_hashes(&mut manifest, &value, platform_tag) {
-                        println!("  已合并远程清单的导出文件 SHA-256");
+                        // 合并其他平台已发布的 platform-exports / exports sha256
+                        // （dytes#49）。当前平台由本次发布结果覆盖。
+                        if merge_remote_export_hashes(&mut manifest, &value, platform_tag) {
+                            println!("  已合并远程清单的导出文件 SHA-256");
+                        }
                     }
                 }
             }

@@ -1148,6 +1148,19 @@ pub async fn init_dytes_with_options(
             continue;
         }
 
+        if matches!(
+            dep.dep_type,
+            DependencyType::DesignPlugins | DependencyType::DesignSoft
+        ) && (!sys_init_results.is_empty() || !web_init_results.is_empty())
+        {
+            if let Err(e) =
+                flush_init_scripts(&mut sys_init_results, &mut web_init_results).await
+            {
+                eprintln!("  执行 init 脚本失败: {}", e);
+                failures.push(format!("init 脚本: {}", e));
+            }
+        }
+
         match update_one_dependency(dep, &mut sys_init_results, &mut web_init_results).await {
             Ok(()) => sync_manifest_dependency(dep),
             Err(error) => {
@@ -1165,37 +1178,9 @@ pub async fn init_dytes_with_options(
         );
     }
 
-    // 7. sys 包与 web 包的 init 脚本统一执行（sys 先执行，负责数据库初始化）
-    if !sys_init_results.is_empty() || !web_init_results.is_empty() {
-        println!("\n执行 init 脚本...");
-
-        // 排序：确保 "init" 包最先执行（顺序依赖）
-        web_init_results.sort_by(|a, b| {
-            if a.package_name == "init" && b.package_name != "init" {
-                std::cmp::Ordering::Less
-            } else if b.package_name == "init" && a.package_name != "init" {
-                std::cmp::Ordering::Greater
-            } else {
-                a.package_name.cmp(&b.package_name)
-            }
-        });
-
-        // sys 包的 setup 先执行，再做 web 包的 init
-        let mut scripts_batch: Vec<(String, Vec<String>)> = sys_init_results
-            .into_iter()
-            .map(|r| (r.package_dir, r.init_scripts))
-            .collect();
-        scripts_batch.extend(
-            web_init_results
-                .into_iter()
-                .map(|r| (r.web_dir, r.init_scripts)),
-        );
-
-        // 调用统一执行函数（内部启动/停止 cyctron）
-        if let Err(e) = run_all_init_scripts(scripts_batch).await {
-            eprintln!("  执行 init 脚本失败: {}", e);
-            failures.push(format!("init 脚本: {}", e));
-        }
+    if let Err(e) = flush_init_scripts(&mut sys_init_results, &mut web_init_results).await {
+        eprintln!("  执行 init 脚本失败: {}", e);
+        failures.push(format!("init 脚本: {}", e));
     }
 
     update_progress(
@@ -1214,6 +1199,33 @@ pub async fn init_dytes_with_options(
     } else {
         Err(anyhow!("以下更新失败:\n  - {}", failures.join("\n  - ")))
     }
+}
+
+async fn flush_init_scripts(
+    sys_init_results: &mut Vec<update_sys::SysUpdateResult>,
+    web_init_results: &mut Vec<update_webs::WebUpdateResult>,
+) -> Result<()> {
+    if sys_init_results.is_empty() && web_init_results.is_empty() {
+        return Ok(());
+    }
+    let sys = std::mem::take(sys_init_results);
+    let mut web = std::mem::take(web_init_results);
+    println!("\n执行 init 脚本...");
+    web.sort_by(|a, b| {
+        if a.package_name == "init" && b.package_name != "init" {
+            std::cmp::Ordering::Less
+        } else if b.package_name == "init" && a.package_name != "init" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.package_name.cmp(&b.package_name)
+        }
+    });
+    let mut scripts_batch: Vec<(String, Vec<String>)> = sys
+        .into_iter()
+        .map(|r| (r.package_dir, r.init_scripts))
+        .collect();
+    scripts_batch.extend(web.into_iter().map(|r| (r.web_dir, r.init_scripts)));
+    run_all_init_scripts(scripts_batch).await
 }
 
 /// 远程清单不存在（尚未发布）时不应作为更新失败。

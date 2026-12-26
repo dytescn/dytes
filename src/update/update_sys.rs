@@ -149,8 +149,28 @@ pub async fn update_sys_info(
         ) {
             if !check_version(&local, &remote) {
                 println!("  已是最新版本 (v{})，跳过下载", local);
-                save_manifest(&name, &remote_text)?;
-                return Ok(None);
+                let saved_dir = save_manifest(&name, &remote_text)?;
+                let app_dir = get_app_dir();
+                let lib_dir = format!("{}/libary", app_dir.trim_end_matches('/'));
+                let mut init_scripts = Vec::new();
+                for script in &remote_app_info.init {
+                    if let Some(file_name) = init_file_name(script) {
+                        let in_package = Path::new(&saved_dir).join(&file_name);
+                        let in_lib = Path::new(&lib_dir).join(&file_name);
+                        if in_package.exists() || in_lib.exists() {
+                            init_scripts.push(format!("./{file_name}"));
+                        }
+                    }
+                }
+                return Ok(if init_scripts.is_empty() {
+                    None
+                } else {
+                    Some(SysUpdateResult {
+                        package_name: name,
+                        package_dir: saved_dir,
+                        init_scripts,
+                    })
+                });
             }
         }
     }
@@ -197,29 +217,53 @@ pub async fn update_sys_info(
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
                 .map(|checksum| checksum.sha256.as_str());
-        let sha256 = item.entry.sha256().or(fallback_sha256).ok_or_else(|| {
-            anyhow::anyhow!(
-                "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
-                dest_filename
-            )
-        })?;
-        if item.entry.sha256().is_none() {
+        let sha256 = item.entry.sha256().or(fallback_sha256);
+        if item.entry.sha256().is_none() && sha256.is_some() {
             println!(
                 "  清单条目缺少 sha256，已从 checksums 回退: {}",
                 dest_filename
             );
         }
 
-        // 下载文件到目标目录（有 sha256 时走内容寻址分片）
-        if let Err(error) = crate::update::large_download::download_export(
-            &s3_path,
-            dest_dir_str,
-            dest_name,
-            sha256,
-        )
-        .await
-        {
-            anyhow::bail!("下载系统库 {} 失败: {error:#}", remote_filename);
+        // 下载文件到目标目录（有 sha256 时走内容寻址分片；兼容缺少校验值的旧清单）
+        match sha256 {
+            Some(sha256) => {
+                if let Err(error) = crate::update::large_download::download_export(
+                    &s3_path,
+                    dest_dir_str,
+                    dest_name,
+                    sha256,
+                )
+                .await
+                {
+                    anyhow::bail!("下载系统库 {} 失败: {error:#}", remote_filename);
+                }
+            }
+            None => {
+                println!(
+                    "  清单条目与 checksums 均缺少 sha256，尝试按旧普通路径下载: {}",
+                    s3_path
+                );
+                let mut downloaded = crate::update::large_download::download_plain(
+                    &s3_path,
+                    dest_dir_str,
+                    dest_name,
+                )
+                .await;
+                if downloaded.is_err() && remote_filename != *dest_filename {
+                    let legacy_path = format!("{}{}", base_path, dest_filename);
+                    println!("  旧普通路径下载失败，尝试清单原始文件名: {}", legacy_path);
+                    downloaded = crate::update::large_download::download_plain(
+                        &legacy_path,
+                        dest_dir_str,
+                        dest_name,
+                    )
+                    .await;
+                }
+                if let Err(error) = downloaded {
+                    anyhow::bail!("下载系统库 {} 失败: {error:#}", dest_filename);
+                }
+            }
         }
 
         // 如果下载的文件名与目标文件名不同，需要重命名

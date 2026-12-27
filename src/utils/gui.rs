@@ -232,8 +232,16 @@ fn center_window(window: &slint::Window) {
 /// 启动图形更新窗口。
 ///
 /// `dir` 为空时使用当前目录；点击“开始更新”后通过内置更新引擎执行。
-pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
+/// `callback` 不为空时，更新成功后自动执行回调程序并关闭窗口；未提供时
+/// 保留“重启应用”按钮，默认启动清单 `name` 对应的可执行文件。
+pub fn run_update_gui(
+    dir: Option<PathBuf>,
+    callback: Option<crate::update::callback::CallbackSpec>,
+) -> Result<()> {
+    use std::sync::Arc;
+
     let ui = UpdatePage::new().context("创建更新窗口失败")?;
+    let callback = Arc::new(callback);
 
     // 窗口显示后置顶并居中：映射前设置 window level 会被丢弃（见 update.slint 注释）。
     schedule_window_placement(&ui, |ui| ui.set_pin_top(true));
@@ -254,6 +262,7 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
 
     let weak = ui.as_weak();
     let update_dir = dir.clone();
+    let update_callback = callback.clone();
     ui.on_update_clicked(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -265,6 +274,10 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
 
         let ui_weak = ui.as_weak();
         let dir = update_dir.clone();
+        let callback_base = dir
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let callback_for_update = update_callback.clone();
         std::thread::spawn(move || {
             let previous = std::env::current_dir().ok();
             if let Some(dir) = &dir {
@@ -299,6 +312,12 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
                 )),
                 Err(error) => Err(anyhow::anyhow!("创建异步运行时失败: {error}")),
             };
+            let callback_error = match (&result, callback_for_update.as_ref().as_ref()) {
+                (Ok(()), Some(spec)) => spec.spawn(&callback_base).err(),
+                _ => None,
+            };
+            let callback_started =
+                result.is_ok() && callback_for_update.as_ref().is_some() && callback_error.is_none();
 
             if let Some(previous) = previous {
                 let _ = std::env::set_current_dir(previous);
@@ -307,11 +326,25 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_weak.upgrade() {
                     match result {
+                        Ok(()) if callback_started => {
+                            ui.set_show_progress(false);
+                            ui.set_show_restart(false);
+                            ui.set_progress_value(100.0);
+                            ui.set_status_text("更新完成，正在重新启动应用...".into());
+                            let _ = ui.hide();
+                            let _ = slint::quit_event_loop();
+                        }
                         Ok(()) => {
                             ui.set_show_progress(false);
                             ui.set_show_restart(true);
                             ui.set_progress_value(100.0);
-                            ui.set_status_text("更新完成，请重启应用".into());
+                            ui.set_status_text(match callback_error {
+                                Some(error) => format!(
+                                    "更新完成，但重新启动应用失败: {error:#}；请点击重启应用重试"
+                                )
+                                .into(),
+                                None => "更新完成，请重启应用".into(),
+                            });
                         }
                         Err(error) => {
                             ui.set_show_progress(false);
@@ -326,6 +359,7 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
 
     let weak = ui.as_weak();
     let restart_dir = dir;
+    let restart_callback = callback.clone();
     ui.on_restart_clicked(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -333,7 +367,14 @@ pub fn run_update_gui(dir: Option<PathBuf>) -> Result<()> {
         let base = restart_dir
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        if let Ok(config) = crate::utils::dytes::DytesConfig::read(&base.join("dytes.json")) {
+        if let Some(spec) = restart_callback.as_ref().as_ref() {
+            if let Err(error) = spec.spawn(&base) {
+                ui.set_status_text(format!("启动应用失败: {error:#}").into());
+                return;
+            }
+        } else if let Ok(config) =
+            crate::utils::dytes::DytesConfig::read(&base.join("dytes.json"))
+        {
             let exe = if cfg!(windows) && !config.name.to_lowercase().ends_with(".exe") {
                 format!("{}.exe", config.name)
             } else {

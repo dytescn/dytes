@@ -3,6 +3,7 @@
 use clap::Args;
 use std::path::PathBuf;
 
+use crate::update::callback::CallbackSpec;
 use crate::utils::error::{DytesError, Result};
 
 #[derive(Args)]
@@ -32,6 +33,12 @@ pub struct UpdateArgs {
     gui: bool,
     #[arg(long)]
     json: bool,
+    /// 更新完成后执行的回调程序（例如重新启动发起更新的应用）
+    #[arg(long, value_name = "PROGRAM")]
+    callback: Option<String>,
+    /// 传给 --callback 程序的参数，可重复
+    #[arg(long = "callback-arg", value_name = "ARG", action = clap::ArgAction::Append)]
+    callback_args: Vec<String>,
 }
 
 #[derive(Args)]
@@ -50,10 +57,18 @@ pub struct SelfUpdateArgs {
 }
 
 pub fn run(args: UpdateArgs) -> Result<()> {
+    let callback = CallbackSpec::from_cli(args.callback.clone(), args.callback_args.clone())
+        .map_err(DytesError::args)?;
+    if callback.is_some() && (args.check || args.discover) {
+        return Err(DytesError::args(
+            "--callback 只能在执行更新时使用，不能与 --check / --discover 同用",
+        ));
+    }
+
     if args.gui {
         #[cfg(feature = "gui")]
         {
-            return crate::utils::gui::run_update_gui(args.dir.clone())
+            return crate::utils::gui::run_update_gui(args.dir.clone(), callback)
                 .map_err(|error| DytesError::failed(format!("{error:#}")));
         }
         #[cfg(not(feature = "gui"))]
@@ -68,6 +83,9 @@ pub fn run(args: UpdateArgs) -> Result<()> {
         std::env::set_current_dir(dir)
             .map_err(|e| DytesError::failed(format!("切换目录失败: {e}")))?;
     }
+    let update_dir = std::env::current_dir()
+        .map_err(|e| DytesError::failed(format!("读取当前目录失败: {e}")))?;
+    let should_run_callback = callback.is_some() && !args.check && !args.discover;
 
     // 更新链路包含多层 async future；给独立线程更大的栈，避免 Windows
     // 主线程 1 MiB 栈在 debug 构建下溢出。
@@ -77,10 +95,18 @@ pub fn run(args: UpdateArgs) -> Result<()> {
         .spawn(move || run_inner(args))
         .map_err(|e| DytesError::failed(format!("创建更新线程失败: {e}")))?;
 
-    match handle.join() {
+    let result = match handle.join() {
         Ok(result) => result,
         Err(_) => Err(DytesError::failed("更新线程异常退出")),
+    }?;
+
+    if should_run_callback {
+        if let Some(spec) = &callback {
+            spec.spawn(&update_dir)
+                .map_err(|e| DytesError::failed(format!("{e:#}")))?;
+        }
     }
+    Ok(result)
 }
 
 pub fn run_self_update(args: SelfUpdateArgs) -> Result<()> {

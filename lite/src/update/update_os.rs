@@ -9,6 +9,16 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
 
+fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
 /// 一次导出下载的映射：S3 文件名、本地入口名、内容摘要。
 #[derive(Debug)]
 struct ExportFile<'a> {
@@ -129,6 +139,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     fs::create_dir_all(&app_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
+    let current_exe = std::env::current_exe().ok();
     for file in &files {
         let s3_filename = &file.s3_name;
         let dest_filename = file.dest_name;
@@ -136,39 +147,62 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
         // 下载到 ./{文件名}，确保路径正确
         let dest_path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
+        let dest = Path::new(&dest_path);
 
         println!("  下载: {} -> {}", s3_path, dest_path);
 
-        // 大文件走分片下载 + 合并；Lite 产物没有分片索引，按普通文件下载。
+        // 先下载到临时文件并校验，再通过 rename 替换目标；Windows 上运行中的
+        // piksel.exe / cyctron.exe 不能直接覆盖。
+        let temp_name = format!(".{}.download.{}", dest_filename, std::process::id());
+        let temp_dir = Path::new(&app_dir).join(format!(".dytes-download-{}", std::process::id()));
+        let temp_path = if file.sha256.is_some() {
+            Path::new(&app_dir).join(&temp_name)
+        } else {
+            fs::create_dir_all(&temp_dir)?;
+            temp_dir.join(dest_filename)
+        };
+        let _ = fs::remove_file(&temp_path);
         let result = match file.sha256 {
             Some(sha256) => {
                 crate::update::large_download::download_export(
                     &s3_path,
                     &app_dir,
-                    dest_filename,
+                    &temp_name,
                     sha256,
                 )
                 .await
             }
             None => {
-                crate::update::large_download::download_plain(&s3_path, &app_dir, dest_filename)
+                let temp_dir_str = temp_dir.to_str().context("临时目录不是有效 UTF-8")?;
+                crate::update::large_download::download_plain(&s3_path, temp_dir_str, dest_filename)
                     .await
             }
         };
         if let Err(error) = result {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 
-        // download_export 已按 dest_filename 落盘；Lite 的 `dytes-lite.exe`
-        // 会在下载成功后直接写成本地入口名，无需再次重命名。
-
-        verify_download(
-            std::path::Path::new(&dest_path),
-            s3_filename,
-            &remote_app_info.checksums,
-        )?;
+        if let Err(error) = verify_download(&temp_path, s3_filename, &remote_app_info.checksums) {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        if current_exe
+            .as_ref()
+            .is_some_and(|exe| paths_refer_to_same_file(exe, dest))
+        {
+            executable::cleanup_backup(dest);
+        }
+        if let Err(error) = executable::replace_file(&temp_path, dest) {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        let _ = fs::remove_dir_all(&temp_dir);
         // S3 不保留执行位：cyctron / dytes / update 等 core 产物需要 0755。
-        executable::ensure_executable_if_binary(Path::new(&dest_path))?;
+        executable::ensure_executable_if_binary(dest)?;
         // Linux / macOS 的 .bin / .app 产物额外创建无后缀命令入口。
         executable::install_command_alias(Path::new(&app_dir), dest_filename)?;
         println!("  下载完成: {}", dest_filename);

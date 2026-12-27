@@ -26,9 +26,29 @@ dytes update [OPTIONS]
 | `--dir <path>` | 工作目录 | 已实现 |
 | `--gui` | 图形更新窗口 | 需要 `--features gui` |
 | `--json` | JSON 输出 | 已实现（`--check`） |
+| `--callback <PROGRAM>` | 更新成功后启动的回调程序；可执行文件参数原样传递 | 已实现（CLI / GUI） |
+| `--callback-arg <ARG>` | 传给回调程序的参数，可重复 | 已实现（CLI / GUI） |
 | `--all` | 兼容参数 | **尚未接线** |
 | `--auto` / `--install` | 兼容参数 | **尚未接线** |
 | `--force` | 兼容参数 | **尚未接线**；不会跳过 SHA-256 / 大小校验 |
+
+### 回调执行
+
+发起更新的程序（例如 Piksel）可以注册更新完成后的回调，重新启动自身新版本：
+
+```bash
+dytes update --callback /path/to/piksel.exe --callback-arg --restarted
+```
+
+- 仅在更新命令成功完成后执行（`--check` / `--discover` 不能与 `--callback` 同用）；
+- 回调程序以更新目录为工作目录启动，参数通过 `--callback-arg` 逐个传递，不经 shell；
+- 程序名带路径分隔符时按相对更新目录解析；裸命令名优先匹配更新目录中的同名文件，
+  否则从 `PATH` 查找；
+- CLI 模式下 dytes 启动回调后即返回，不等待回调退出；`--gui` 模式下更新成功后
+  自动启动回调并关闭更新窗口（未提供回调时保留“重启应用”按钮，默认启动当前
+  `dytes.json` 的 `name` 可执行文件）；
+- 更新运行中的应用自身（如 `piksel.exe`）时先下载到同目录临时文件并校验，再通过
+  rename 替换（Windows 上目标正在运行也可替换），随后回调启动新版本。
 
 `--startup` 使用独立线程（32 MiB 栈）并设置 8 秒总超时，超时后本次跳过并返回成功，
 避免阻塞宿主启动。

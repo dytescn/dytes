@@ -4,10 +4,7 @@
 //! macOS `.app`；Unix 上额外创建无后缀命令入口（例如 `dytes.bin` → `dytes`），
 //! 使命令行始终使用 `dytes`，不带平台后缀。
 
-use anyhow::Result;
-#[cfg(unix)]
-use anyhow::Context;
-#[cfg(unix)]
+use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::Path;
 
@@ -115,6 +112,80 @@ pub(crate) fn ensure_executable_if_binary(_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn backup_path(target: &Path) -> std::path::PathBuf {
+    let name = target
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| "target".to_string());
+    target.with_file_name(format!("{name}.old"))
+}
+
+/// 用临时文件替换目标文件，兼容 Windows 上目标正在运行（被占用）的情况。
+///
+/// - Unix：直接原子 rename；
+/// - Windows：先把目标改名为 `<name>.old`，再把临时文件 rename 为目标，成功后
+///   删除 `.old`；目标改名失败（仍被锁定时）启动一个延迟替换进程，在 dytes
+///   退出后执行 `move /Y`。
+pub fn replace_file(temp: &Path, target: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        if !target.exists() {
+            fs::rename(temp, target)
+                .with_context(|| format!("替换 {} 失败", target.display()))?;
+            return Ok(());
+        }
+        let backup = backup_path(target);
+        let _ = fs::remove_file(&backup);
+        match fs::rename(target, &backup) {
+            Ok(()) => match fs::rename(temp, target) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    let _ = fs::rename(&backup, target);
+                    bail!("替换 {} 失败: {error}", target.display());
+                }
+            },
+            Err(error) => {
+                // 目标仍被锁定时，交给下一个进程退出后再替换。
+                let script = format!(
+                    "ping 127.0.0.1 -n 3 >nul & move /Y \"{}\" \"{}\"",
+                    temp.display(),
+                    target.display()
+                );
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                std::process::Command::new("cmd")
+                    .args(["/C", &script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .with_context(|| format!("启动替换进程失败: {error}"))?;
+                println!("  当前进程退出后将自动替换: {}", target.display());
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp, target).with_context(|| format!("替换 {} 失败", target.display()))?;
+        Ok(())
+    }
+}
+
+/// 清理上次运行遗留的 Windows `.old` 备份（正在运行的旧进程退出后可删除）。
+pub fn cleanup_backup(target: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = fs::remove_file(backup_path(target));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+    }
+}
+
 #[cfg(not(unix))]
 pub fn install_command_alias(_dir: &Path, _filename: &str) -> Result<()> {
     Ok(())
@@ -139,5 +210,18 @@ mod tests {
             wrapper_script("cyctron.bin"),
             "#!/bin/sh\nexec \"$(dirname \"$0\")/cyctron.bin\" \"$@\"\n"
         );
+    }
+
+    #[test]
+    fn replace_file_swaps_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("piksel.exe");
+        let temp = dir.path().join(".piksel.exe.download");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::write(&temp, b"new").unwrap();
+
+        replace_file(&temp, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!temp.exists());
     }
 }

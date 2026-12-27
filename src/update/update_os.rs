@@ -9,6 +9,16 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
 
+fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
 pub async fn update_os_info(name: String, declared_version: String) -> Result<()> {
     println!("更新核心包: {} (声明版本 {})", name, declared_version);
 
@@ -72,6 +82,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
     fs::create_dir_all(&app_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
+    let current_exe = std::env::current_exe().ok();
     for item in &exports {
         let dest_filename = &item.entry.file;
         let base_path = crate::utils::platform::remote_base(
@@ -83,6 +94,7 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
         // 下载到 ./{文件名}，确保路径正确
         let dest_path = format!("{}/{}", app_dir.trim_end_matches('/'), dest_filename);
+        let dest = Path::new(&dest_path);
 
         let fallback_sha256 =
             crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
@@ -102,33 +114,55 @@ pub async fn update_os_info(name: String, declared_version: String) -> Result<()
 
         println!("  下载: {} -> {}", s3_path, dest_path);
 
-        // 下载文件到 app_dir：有 sha256 时走内容寻址分片，否则按旧普通路径下载（兼容旧发布）。
+        // 先下载到同目录临时文件并校验，再替换目标；Windows 上正在运行的应用
+        // 可执行文件（piksel.exe / cyctron.exe）无法直接覆盖，通过 rename 替换。
+        let temp_name = format!(".{}.download.{}", dest_filename, std::process::id());
+        let temp_dir = Path::new(&app_dir).join(format!(".dytes-download-{}", std::process::id()));
+        let temp_path = if sha256.is_some() {
+            Path::new(&app_dir).join(&temp_name)
+        } else {
+            fs::create_dir_all(&temp_dir)?;
+            temp_dir.join(dest_filename)
+        };
+        let _ = fs::remove_file(&temp_path);
         let download_result = match sha256 {
             Some(sha256) => {
                 crate::update::large_download::download_export(
                     &s3_path,
                     &app_dir,
-                    dest_filename,
+                    &temp_name,
                     sha256,
                 )
                 .await
             }
             None => {
-                crate::update::large_download::download_plain(&s3_path, &app_dir, dest_filename)
+                let temp_dir_str = temp_dir.to_str().context("临时目录不是有效 UTF-8")?;
+                crate::update::large_download::download_plain(&s3_path, temp_dir_str, dest_filename)
                     .await
             }
         };
         if let Err(error) = download_result {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
             anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
         }
 
-        verify_download(
-            std::path::Path::new(&dest_path),
-            dest_filename,
-            &remote_app_info.checksums,
-        )?;
+        if let Err(error) = verify_download(&temp_path, dest_filename, &remote_app_info.checksums) {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        if current_exe.as_ref().is_some_and(|exe| paths_refer_to_same_file(exe, dest)) {
+            executable::cleanup_backup(dest);
+        }
+        if let Err(error) = executable::replace_file(&temp_path, dest) {
+            let _ = fs::remove_file(&temp_path);
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        let _ = fs::remove_dir_all(&temp_dir);
         // S3 不保留执行位：cyctron / dytes / update 等 core 产物需要 0755。
-        executable::ensure_executable_if_binary(Path::new(&dest_path))?;
+        executable::ensure_executable_if_binary(dest)?;
         // Linux / Linux ARM64 / macOS 的 .bin / .arm / .app 产物额外创建无后缀命令入口。
         executable::install_command_alias(Path::new(&app_dir), dest_filename)?;
         println!("  下载完成: {}", dest_filename);

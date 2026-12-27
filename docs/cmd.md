@@ -113,6 +113,7 @@ dytes install --gui [--dir <path>] [--launch]
 ```bash
 dytes update [--type <type[,type...]>] [--check] [--offline]
               [--discover] [--init] [--startup] [--dir <path>] [--json]
+              [--callback <program>] [--callback-arg <arg>]...
 ```
 
 | 选项 | 说明 |
@@ -123,9 +124,8 @@ dytes update [--type <type[,type...]>] [--check] [--offline]
 | `--discover` | 扫描线上索引，列出未声明包 |
 | `--init` | 只重跑已安装 Web 包的 `setup.json` |
 | `--startup` | 启动时更新，遵守 `auto_update` 与 1 天节流 |
-
-行为：先更新应用自身，再按 core → sys → web → design_plugins → design_soft → model
-顺序处理；单个依赖失败不阻断其它依赖，最终返回非 0；成功后写 `dytes.lock`。
+| `--callback <program>` | 更新成功后在更新目录下启动的回调程序（如重新启动发起更新的应用） |
+| `--callback-arg <arg>` | 传给 `--callback` 的参数，可重复；参数按原样传递，不经过 shell |
 
 `--check --json` 输出：
 

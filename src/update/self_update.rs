@@ -177,45 +177,7 @@ fn set_executable(_path: &Path) -> Result<()> {
 }
 
 fn replace_binary(temp: &Path, target: &Path) -> Result<()> {
-    #[cfg(windows)]
-    {
-        let backup = target.with_extension("exe.old");
-        let _ = fs::remove_file(&backup);
-        match fs::rename(target, &backup) {
-            Ok(()) => match fs::rename(temp, target) {
-                Ok(()) => {
-                    let _ = fs::remove_file(&backup);
-                }
-                Err(error) => {
-                    let _ = fs::rename(&backup, target);
-                    bail!("替换 dytes 失败: {error}");
-                }
-            },
-            Err(error) => {
-                // 运行中的 exe 被锁定时，交给下一个进程退出后再替换。
-                let script = format!(
-                    "ping 127.0.0.1 -n 3 >nul & move /Y \"{}\" \"{}\"",
-                    temp.display(),
-                    target.display()
-                );
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                std::process::Command::new("cmd")
-                    .args(["/C", &script])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
-                    .with_context(|| format!("启动替换进程失败: {error}"))?;
-                println!("  当前进程退出后将自动替换: {}", target.display());
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        fs::rename(temp, target).with_context(|| format!("替换 {} 失败", target.display()))?;
-    }
-
-    Ok(())
+    crate::update::executable::replace_file(temp, target)
 }
 
 pub async fn run(check: bool, force: bool, json_output: bool) -> Result<SelfUpdateResult> {

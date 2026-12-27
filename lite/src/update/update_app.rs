@@ -7,6 +7,16 @@ use crate::utils::version::{check_version, clean_declared as parse_version};
 use anyhow::{Context, Result};
 use std::path::Path;
 
+fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
 
 /// 判断是否为 HTML 文件
 fn is_html_file(filename: &str) -> bool {
@@ -255,14 +265,51 @@ pub async fn update_app_info(
 
         println!("  下载: {} -> {}", s3_path, target.path.display());
 
-        if let Err(error) =
-            crate::update::large_download::download_export(&s3_path, dest_dir, &target.name, sha256)
-                .await
-        {
-            anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
+        let current_exe = std::env::current_exe().ok();
+        let same_as_running = current_exe
+            .as_ref()
+            .is_some_and(|exe| paths_refer_to_same_file(exe, &target.path));
+        let stage_replace = !is_html
+            && (same_as_running || target.name.to_ascii_lowercase().ends_with(".exe"));
+        if stage_replace {
+            let temp_name = format!(".{}.download.{}", target.name, std::process::id());
+            let temp_path = target.dir.join(&temp_name);
+            let _ = std::fs::remove_file(&temp_path);
+            if let Err(error) = crate::update::large_download::download_export(
+                &s3_path,
+                dest_dir,
+                &temp_name,
+                sha256,
+            )
+            .await
+            {
+                let _ = std::fs::remove_file(&temp_path);
+                anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
+            }
+            if let Err(error) =
+                verify_download(&temp_path, dest_filename, &remote_app_info.checksums)
+            {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+            executable::cleanup_backup(&target.path);
+            if let Err(error) = executable::replace_file(&temp_path, &target.path) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        } else {
+            if let Err(error) = crate::update::large_download::download_export(
+                &s3_path,
+                dest_dir,
+                &target.name,
+                sha256,
+            )
+            .await
+            {
+                anyhow::bail!("下载 {} 失败: {error:#}", dest_filename);
+            }
+            verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
         }
-
-        verify_download(&target.path, dest_filename, &remote_app_info.checksums)?;
         if !is_html {
             executable::install_command_alias(&target.dir, &target.name)?;
         }

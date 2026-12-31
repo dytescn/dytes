@@ -121,6 +121,26 @@ fn update_check_rejects_callback() {
 }
 
 #[test]
+fn update_callback_arg_accepts_hyphen_prefixed_value() {
+    let env = TestEnv::new();
+    // piksel 调用：`--callback-arg --restarted`，值以 `-` 开头必须能解析
+    let out = env.run(&[
+        "update",
+        "--check",
+        "--callback",
+        "echo",
+        "--callback-arg",
+        "--restarted",
+    ]);
+    // --callback 与 --check 互斥，走到业务校验说明参数解析成功
+    assert!(
+        stderr(&out).contains("--callback 只能在执行更新时使用"),
+        "stderr:\n{}",
+        stderr(&out)
+    );
+}
+
+#[test]
 fn update_callback_arg_requires_callback() {
     let env = TestEnv::new();
     let out = env.run(&["update", "--init", "--callback-arg", "x"]);

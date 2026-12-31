@@ -36,8 +36,13 @@ pub struct UpdateArgs {
     /// 更新完成后执行的回调程序（例如重新启动发起更新的应用）
     #[arg(long, value_name = "PROGRAM")]
     callback: Option<String>,
-    /// 传给 --callback 程序的参数，可重复
-    #[arg(long = "callback-arg", value_name = "ARG", action = clap::ArgAction::Append)]
+    /// 传给 --callback 程序的参数，可重复；允许以 `-` 开头（如 `--restarted`）
+    #[arg(
+        long = "callback-arg",
+        value_name = "ARG",
+        action = clap::ArgAction::Append,
+        allow_hyphen_values = true
+    )]
     callback_args: Vec<String>,
 }
 

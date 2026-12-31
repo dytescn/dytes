@@ -1,5 +1,5 @@
 use crate::utils::checksum::{find_checksum, verify_download, FileChecksum};
-use crate::utils::dytes::{DytesConfig, ExportEntry};
+use crate::utils::dytes::DytesConfig;
 use crate::update::env::get_app_dir;
 use crate::update::loader::fetch_text;
 use crate::update::lock::{get_package_version_from_lock, update_package_in_lock};
@@ -16,33 +16,81 @@ pub struct WebUpdateResult {
     pub init_scripts: Vec<String>,
 }
 
-/// 按当前版本 checksums 过滤 exports：同一目标文件只保留与当前 checksum 匹配的条目，
-/// 跳过历史版本遗留条目，避免旧文件覆盖新文件后在校验阶段被删除（dytes#53）。
-pub fn select_current_exports<'a>(
-    exports: &'a HashMap<String, ExportEntry>,
+/// 选中的 Web 导出：目标文件、内容寻址 sha256 与来源条目名（日志与 loader 用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedWebExport {
+    pub platform: Option<String>,
+    pub source: String,
+    pub file: String,
+    pub sha256: String,
+}
+
+/// 按当前版本 checksums 选择 Web 导出条目。
+///
+/// 同一目标文件在清单的 `exports` 中可能残留多个历史版本条目（dytes#53），
+/// 必须遍历该文件的全部条目，选出 sha256 与当前 checksums 匹配的那条；不能先用
+/// `export_entries` 去重（HashMap 迭代顺序不确定，会随机命中旧版本条目并全部被跳过）。
+/// 若清单只保留了历史条目（新版本改了同名文件但没追加导出条目），则回退到
+/// checksums 中的内容寻址 sha256 下载当前版本；没有 checksums 记录时沿用条目自身 sha256。
+pub fn select_web_exports(
+    groups: &[crate::utils::platform::ExportGroup<'_>],
     checksums: &HashMap<String, FileChecksum>,
-) -> Vec<(&'a String, &'a ExportEntry)> {
+) -> Vec<SelectedWebExport> {
     let mut selected = Vec::new();
-    let mut seen_files: HashSet<String> = HashSet::new();
-    for (source, entry) in exports {
-        if let Some(expected) = find_checksum(&entry.file, checksums) {
-            if let Some(entry_sha) = entry.sha256() {
-                if entry_sha != expected.sha256 {
-                    println!(
-                        "  跳过旧版本导出条目: {}（{} 校验值不匹配当前版本）",
-                        source, entry.file
-                    );
-                    continue;
-                }
+    let mut decided: HashSet<&str> = HashSet::new();
+    for group in groups {
+        for (source, entry) in group.exports {
+            if !decided.insert(entry.file.as_str()) {
+                continue;
             }
-        }
-        if seen_files.insert(entry.file.clone()) {
-            selected.push((source, entry));
+            let expected = find_checksum(&entry.file, checksums);
+            // 1) 该文件的全部历史条目里，找与当前版本 checksums 匹配的一条
+            let matched = group.exports.iter().find_map(|(candidate_source, candidate)| {
+                if candidate.file.as_str() != entry.file.as_str() {
+                    return None;
+                }
+                let sha = candidate.sha256()?;
+                let expected = expected?;
+                (sha == expected.sha256.as_str())
+                    .then(|| (candidate_source.clone(), sha.to_string()))
+            });
+            if let Some((matched_source, sha256)) = matched {
+                selected.push(SelectedWebExport {
+                    platform: group.platform.map(str::to_string),
+                    source: matched_source,
+                    file: entry.file.clone(),
+                    sha256,
+                });
+                continue;
+            }
+            // 2) 导出条目与当前版本不匹配：回退到 checksums 的内容寻址 sha256
+            if let Some(expected) = expected {
+                println!(
+                    "  导出条目与当前版本校验值不匹配，改用清单 checksums: {}（{}）",
+                    source, entry.file
+                );
+                selected.push(SelectedWebExport {
+                    platform: group.platform.map(str::to_string),
+                    source: source.clone(),
+                    file: entry.file.clone(),
+                    sha256: expected.sha256.clone(),
+                });
+                continue;
+            }
+            // 3) 没有 checksums 记录：沿用条目自身 sha256
+            match entry.sha256() {
+                Some(sha256) => selected.push(SelectedWebExport {
+                    platform: group.platform.map(str::to_string),
+                    source: source.clone(),
+                    file: entry.file.clone(),
+                    sha256: sha256.to_string(),
+                }),
+                None => println!("  跳过缺少 sha256 的导出条目: {}", source),
+            }
         }
     }
     selected
 }
-
 
 pub async fn update_webs_info(
     name: String,
@@ -128,25 +176,9 @@ pub async fn update_webs_info(
     fs::create_dir_all(&web_dir)?;
 
     // 3. 下载导出的文件（使用 S3 路径）
-    // 同一目标文件可能残留多个版本的 exports 条目（dytes#53）：只下载与当前版本
-    // checksums 匹配的条目，避免旧版本文件覆盖新文件后校验失败删除目标文件。
-    let mut selected = Vec::new();
-    for item in &entries {
-        if let Some(expected) =
-            find_checksum(&item.entry.file, &remote_app_info.checksums)
-        {
-            if let Some(entry_sha) = item.entry.sha256() {
-                if entry_sha != expected.sha256 {
-                    println!(
-                        "  跳过旧版本导出条目: {}（{} 校验值不匹配当前版本）",
-                        item.source, item.entry.file
-                    );
-                    continue;
-                }
-            }
-        }
-        selected.push(*item);
-    }
+    // 同一目标文件可能残留多个版本的 exports 条目（dytes#53）：按当前版本
+    // checksums 选条目，必要时回退 checksums 的内容寻址 sha256。
+    let selected = select_web_exports(&groups, &remote_app_info.checksums);
     if selected.is_empty() && !entries.is_empty() {
         anyhow::bail!(
             "exports 中没有与当前版本 checksums 匹配的导出条目: {}",
@@ -155,13 +187,12 @@ pub async fn update_webs_info(
     }
 
     for item in &selected {
-        let source = item.source;
-        let entry = item.entry;
-        let dest_filename = &entry.file;
+        let source = item.source.as_str();
+        let dest_filename = &item.file;
         let base_path = crate::utils::platform::remote_base(
             &format!("webs/{}", name),
             &remote_app_info.version,
-            item.platform,
+            item.platform.as_deref(),
         );
         let s3_path = format!("{}{}", base_path, dest_filename);
         // exports 的 value 可含子目录，下载目录必须取目标文件的父目录（I-23）。
@@ -172,21 +203,7 @@ pub async fn update_webs_info(
             .to_str()
             .context("Web 目录不是有效 UTF-8")?;
 
-        let fallback_sha256 =
-            crate::utils::checksum::find_checksum(dest_filename, &remote_app_info.checksums)
-                .map(|checksum| checksum.sha256.as_str());
-        let sha256 = entry.sha256().or(fallback_sha256).ok_or_else(|| {
-            anyhow::anyhow!(
-                "清单条目缺少 sha256，且 checksums 中没有 {} 的记录",
-                dest_filename
-            )
-        })?;
-        if entry.sha256().is_none() {
-            println!(
-                "  清单条目缺少 sha256，已从 checksums 回退: {}",
-                dest_filename
-            );
-        }
+        let sha256 = item.sha256.as_str();
 
         // 下载前备份已有文件；校验失败时恢复，避免目标文件被删除。
         let backup = target.path.with_extension("bak");
@@ -273,7 +290,7 @@ pub async fn update_webs_info(
     // 5. 构建 loader 数据（仅包含当前版本选中的导出条目）
     let mut loader = Vec::new();
     for item in &selected {
-        loader.push(vec![item.source.to_string(), item.entry.file.clone()]);
+        loader.push(vec![item.source.clone(), item.file.clone()]);
     }
 
     // 6. 写入锁文件
@@ -297,5 +314,87 @@ pub async fn update_webs_info(
         }))
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::dytes::ExportEntry;
+    use crate::utils::platform::ExportGroup;
+
+    fn exports(items: &[(&str, &str, Option<&str>)]) -> HashMap<String, ExportEntry> {
+        items
+            .iter()
+            .map(|(source, file, sha)| {
+                (
+                    source.to_string(),
+                    ExportEntry {
+                        file: file.to_string(),
+                        sha256: sha.map(str::to_string),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn checksum(sha: &str) -> FileChecksum {
+        FileChecksum {
+            sha256: sha.to_string(),
+            size: 1,
+            sampled: false,
+            sample_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn selects_matching_version_among_many_export_entries() {
+        let table = exports(&[
+            ("./assets/a_1.js", "app.js", Some("old")),
+            ("./assets/a_2.js", "app.js", Some("new")),
+            ("./setup.json", "setup.json", Some("setup")),
+        ]);
+        let checksums = HashMap::from([
+            ("app.js".to_string(), checksum("new")),
+            ("setup.json".to_string(), checksum("setup")),
+        ]);
+        let groups = vec![ExportGroup {
+            platform: None,
+            exports: &table,
+        }];
+        let selected = select_web_exports(&groups, &checksums);
+        let app = selected
+            .iter()
+            .find(|item| item.file == "app.js")
+            .expect("应选中 app.js");
+        assert_eq!(app.sha256, "new");
+        assert_eq!(app.source, "./assets/a_2.js");
+        assert_eq!(selected.len(), 2);
+    }
+
+    #[test]
+    fn falls_back_to_checksum_when_only_stale_entries_exist() {
+        let table = exports(&[("./assets/old.js", "app.js", Some("stale"))]);
+        let checksums = HashMap::from([("app.js".to_string(), checksum("current"))]);
+        let groups = vec![ExportGroup {
+            platform: None,
+            exports: &table,
+        }];
+        let selected = select_web_exports(&groups, &checksums);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].file, "app.js");
+        assert_eq!(selected[0].sha256, "current");
+    }
+
+    #[test]
+    fn keeps_entry_sha_when_no_checksum_record() {
+        let table = exports(&[("./assets/x.js", "x.js", Some("sha-x"))]);
+        let groups = vec![ExportGroup {
+            platform: None,
+            exports: &table,
+        }];
+        let selected = select_web_exports(&groups, &HashMap::new());
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].sha256, "sha-x");
     }
 }
